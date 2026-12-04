@@ -31,6 +31,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ui.PlayerScreen
 import com.example.ui.ShortsScreen
 import com.example.ui.TabTubeScreen
+import com.example.ui.YouTubeSignInScreen
 import com.example.ui.theme.MyApplicationTheme
 import com.example.viewmodel.AppTab
 import com.example.viewmodel.TabTubeViewModel
@@ -47,102 +48,123 @@ class MainActivity : ComponentActivity() {
                 val viewModel: TabTubeViewModel = viewModel()
                 val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
-                val selectedVideo = uiState.selectedVideo
-                if (selectedVideo != null) {
-                    PlayerScreen(
-                        video = selectedVideo,
-                        upNext = uiState.videos,
-                        backendUrl = uiState.backendUrl,
-                        isUsingCustomBackend = uiState.isUsingCustomBackend,
-                        onResolveStream = viewModel::resolveDirectStream,
-                        onSelectVideo = viewModel::selectVideo,
-                        onClose = viewModel::closePlayer,
-                    )
-                } else {
-                    Scaffold(
-                        modifier = Modifier.fillMaxSize(),
-                        containerColor = MaterialTheme.colorScheme.background,
-                        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                        bottomBar = {
-                            NavigationBar(
-                                containerColor = MaterialTheme.colorScheme.surface,
-                                windowInsets = WindowInsets.navigationBars,
-                            ) {
-                                NavigationBarItem(
-                                    selected = uiState.activeTab == AppTab.HOME,
-                                    onClick = { viewModel.selectTab(AppTab.HOME) },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (uiState.activeTab == AppTab.HOME) {
-                                                Icons.Filled.Home
-                                            } else {
-                                                Icons.Outlined.Home
-                                            },
-                                            contentDescription = stringResource(R.string.nav_videos),
-                                        )
-                                    },
-                                    label = { Text(stringResource(R.string.nav_videos)) },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    ),
-                                    modifier = Modifier.testTag("nav_tab_videos"),
-                                )
+                when {
+                    uiState.showSignInScreen -> {
+                        YouTubeSignInScreen(
+                            onFinished = viewModel::closeSignIn,
+                        )
+                    }
 
-                                NavigationBarItem(
-                                    selected = uiState.activeTab == AppTab.SHORTS,
-                                    onClick = { viewModel.selectTab(AppTab.SHORTS) },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (uiState.activeTab == AppTab.SHORTS) {
-                                                Icons.Filled.Bolt
-                                            } else {
-                                                Icons.Outlined.Bolt
-                                            },
-                                            contentDescription = stringResource(R.string.nav_shorts),
-                                        )
-                                    },
-                                    label = { Text(stringResource(R.string.nav_shorts)) },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    ),
-                                    modifier = Modifier.testTag("nav_tab_shorts"),
-                                )
-                            }
-                        },
-                    ) { innerPadding ->
-                        when (uiState.activeTab) {
-                            AppTab.HOME -> {
-                                TabTubeScreen(
-                                    uiState = uiState,
-                                    onQueryChanged = viewModel::onQueryChanged,
-                                    onSubmitSearch = viewModel::submitSearch,
-                                    onSelectCategory = viewModel::selectCategory,
-                                    onSelectVideo = viewModel::selectVideo,
-                                    onRetry = viewModel::retrySearch,
-                                    onOpenSettings = viewModel::openSettings,
-                                    onDismissSettings = viewModel::dismissSettings,
-                                    onSaveBackendUrl = viewModel::saveBackendUrl,
-                                    onCheckRelease = viewModel::checkGitHubRelease,
-                                    modifier = Modifier.padding(innerPadding),
-                                )
-                            }
+                    uiState.selectedVideo != null -> {
+                        PlayerScreen(
+                            video = uiState.selectedVideo!!,
+                            upNext = uiState.videos,
+                            isLoadingMoreUpNext = uiState.isLoadingMoreVideos,
+                            backendUrl = uiState.backendUrl,
+                            isUsingCustomBackend = uiState.isUsingCustomBackend,
+                            authGeneration = uiState.authGeneration,
+                            onResolveStream = viewModel::resolveDirectStream,
+                            onSelectVideo = viewModel::selectVideo,
+                            onLoadMoreUpNext = viewModel::loadMoreVideos,
+                            onOpenSignIn = viewModel::openSignIn,
+                            onOpenSettings = {
+                                viewModel.closePlayer()
+                                viewModel.openSettings()
+                            },
+                            onClose = viewModel::closePlayer,
+                        )
+                    }
 
-                            AppTab.SHORTS -> {
-                                ShortsScreen(
-                                    uiState = uiState,
-                                    onResolveStream = viewModel::resolveDirectStream,
-                                    onSelectTopic = viewModel::selectShortsTopic,
-                                    onRetry = viewModel::retryShorts,
-                                    modifier = Modifier.padding(innerPadding),
-                                )
+                    else -> {
+                        Scaffold(
+                            modifier = Modifier.fillMaxSize(),
+                            containerColor = MaterialTheme.colorScheme.background,
+                            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                            bottomBar = {
+                                NavigationBar(
+                                    containerColor = MaterialTheme.colorScheme.surface,
+                                    windowInsets = WindowInsets.navigationBars,
+                                ) {
+                                    NavigationBarItem(
+                                        selected = uiState.activeTab == AppTab.HOME,
+                                        onClick = { viewModel.selectTab(AppTab.HOME) },
+                                        icon = {
+                                            Icon(
+                                                imageVector = if (uiState.activeTab == AppTab.HOME) {
+                                                    Icons.Filled.Home
+                                                } else {
+                                                    Icons.Outlined.Home
+                                                },
+                                                contentDescription = stringResource(R.string.nav_videos),
+                                            )
+                                        },
+                                        label = { Text(stringResource(R.string.nav_videos)) },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        ),
+                                        modifier = Modifier.testTag("nav_tab_videos"),
+                                    )
+
+                                    NavigationBarItem(
+                                        selected = uiState.activeTab == AppTab.SHORTS,
+                                        onClick = { viewModel.selectTab(AppTab.SHORTS) },
+                                        icon = {
+                                            Icon(
+                                                imageVector = if (uiState.activeTab == AppTab.SHORTS) {
+                                                    Icons.Filled.Bolt
+                                                } else {
+                                                    Icons.Outlined.Bolt
+                                                },
+                                                contentDescription = stringResource(R.string.nav_shorts),
+                                            )
+                                        },
+                                        label = { Text(stringResource(R.string.nav_shorts)) },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        ),
+                                        modifier = Modifier.testTag("nav_tab_shorts"),
+                                    )
+                                }
+                            },
+                        ) { innerPadding ->
+                            when (uiState.activeTab) {
+                                AppTab.HOME -> {
+                                    TabTubeScreen(
+                                        uiState = uiState,
+                                        onQueryChanged = viewModel::onQueryChanged,
+                                        onSubmitSearch = viewModel::submitSearch,
+                                        onSelectCategory = viewModel::selectCategory,
+                                        onSelectVideo = viewModel::selectVideo,
+                                        onLoadMore = viewModel::loadMoreVideos,
+                                        onRetry = viewModel::retrySearch,
+                                        onOpenSignIn = viewModel::openSignIn,
+                                        onOpenSettings = viewModel::openSettings,
+                                        onDismissSettings = viewModel::dismissSettings,
+                                        onSaveBackendUrl = viewModel::saveBackendUrl,
+                                        onCheckRelease = viewModel::checkGitHubRelease,
+                                        modifier = Modifier.padding(innerPadding),
+                                    )
+                                }
+
+                                AppTab.SHORTS -> {
+                                    ShortsScreen(
+                                        uiState = uiState,
+                                        onResolveStream = viewModel::resolveDirectStream,
+                                        onSelectTopic = viewModel::selectShortsTopic,
+                                        onLoadMore = viewModel::loadMoreShorts,
+                                        onOpenSignIn = viewModel::openSignIn,
+                                        onRetry = viewModel::retryShorts,
+                                        modifier = Modifier.padding(innerPadding),
+                                    )
+                                }
                             }
                         }
                     }

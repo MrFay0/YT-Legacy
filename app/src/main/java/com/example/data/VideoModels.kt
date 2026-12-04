@@ -20,3 +20,8 @@ data class ResolvedStream(
     val headers: Map<String, String>,
     val label: String,
 )
+
+data class PagedVideoResult(
+    val items: List<VideoItem>,
+    val continuationToken: String? = null,
+)

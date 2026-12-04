@@ -1,14 +1,8 @@
 package com.example.ui
 
-import android.annotation.SuppressLint
 import android.media.MediaPlayer
 import android.net.Uri
 import android.view.ViewGroup
-import android.webkit.CookieManager
-import android.webkit.WebChromeClient
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.widget.MediaController
 import android.widget.VideoView
 import androidx.activity.compose.BackHandler
@@ -31,23 +25,30 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Login
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -58,6 +59,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -68,32 +70,38 @@ import com.example.data.VideoItem
 import com.example.ui.theme.DurationScrim
 import java.net.URLEncoder
 
-private const val CHROME_MOBILE_UA =
-    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.6478.122 Mobile Safari/537.36"
-
 @Composable
 fun PlayerScreen(
     video: VideoItem,
     upNext: List<VideoItem>,
+    isLoadingMoreUpNext: Boolean,
     backendUrl: String,
     isUsingCustomBackend: Boolean,
+    authGeneration: Int,
     onResolveStream: suspend (String) -> ResolvedStream?,
     onSelectVideo: (VideoItem) -> Unit,
+    onLoadMoreUpNext: () -> Unit,
+    onOpenSignIn: () -> Unit,
+    onOpenSettings: () -> Unit,
     onClose: () -> Unit,
 ) {
     BackHandler { onClose() }
 
-    var isResolvingNative by remember(video.id, isUsingCustomBackend) {
+    var retryNonce by remember(video.id) { mutableIntStateOf(0) }
+    var isResolvingNative by remember(video.id, isUsingCustomBackend, authGeneration, retryNonce) {
         mutableStateOf(!isUsingCustomBackend)
     }
-    var resolvedStream by remember(video.id, isUsingCustomBackend) {
+    var resolvedStream by remember(video.id, isUsingCustomBackend, authGeneration, retryNonce) {
         mutableStateOf<ResolvedStream?>(null)
     }
-    var forceWebPlayer by remember(video.id) { mutableStateOf(false) }
+    var streamPlaybackFailed by remember(video.id, isUsingCustomBackend, authGeneration, retryNonce) {
+        mutableStateOf(false)
+    }
 
-    LaunchedEffect(video.id, isUsingCustomBackend) {
+    LaunchedEffect(video.id, isUsingCustomBackend, authGeneration, retryNonce) {
         if (!isUsingCustomBackend) {
             isResolvingNative = true
+            streamPlaybackFailed = false
             resolvedStream = onResolveStream(video.id)
             isResolvingNative = false
         }
@@ -101,9 +109,21 @@ fun PlayerScreen(
 
     val activeModeLabel = when {
         isUsingCustomBackend -> stringResource(R.string.mode_proxy)
-        !forceWebPlayer && resolvedStream != null -> resolvedStream!!.label
-        isResolvingNative -> "Extracting stream..."
-        else -> stringResource(R.string.player_web_mode)
+        isResolvingNative -> "Connecting stream..."
+        !streamPlaybackFailed && resolvedStream != null -> resolvedStream!!.label
+        else -> "Verification needed"
+    }
+
+    val listState = rememberLazyListState()
+    val shouldLoadMore by remember(upNext.size) {
+        derivedStateOf {
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            val total = listState.layoutInfo.totalItemsCount
+            total > 2 && lastVisible >= total - 4
+        }
+    }
+    LaunchedEffect(shouldLoadMore) {
+        if (shouldLoadMore) onLoadMoreUpNext()
     }
 
     Column(
@@ -141,18 +161,6 @@ fun PlayerScreen(
                     .weight(1f)
                     .padding(horizontal = 4.dp),
             )
-            if (!isUsingCustomBackend && resolvedStream != null) {
-                TextButton(
-                    onClick = { forceWebPlayer = !forceWebPlayer },
-                    modifier = Modifier.testTag("toggle_web_player_button"),
-                ) {
-                    Text(
-                        text = if (forceWebPlayer) "Native" else stringResource(R.string.player_web_mode),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            }
         }
 
         // 16:9 Cinema Video Viewport
@@ -165,11 +173,11 @@ fun PlayerScreen(
         ) {
             when {
                 isUsingCustomBackend -> {
-                    key(video.id, backendUrl) {
+                    key(video.id, backendUrl, retryNonce) {
                         NativeVideoViewPlayer(
                             streamUrl = "${backendUrl.trimEnd('/')}/stream?id=${URLEncoder.encode(video.id, "UTF-8")}",
                             headers = emptyMap(),
-                            onPlaybackFailed = null,
+                            onPlaybackFailed = { streamPlaybackFailed = true },
                         )
                     }
                 }
@@ -184,34 +192,37 @@ fun PlayerScreen(
                             modifier = Modifier.size(36.dp),
                         )
                         Text(
-                            text = "Loading native stream...",
+                            text = "Bypassing bot check & resolving stream...",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.75f),
+                            color = Color.White.copy(alpha = 0.8f),
                         )
                     }
                 }
 
-                !forceWebPlayer && resolvedStream != null -> {
+                !streamPlaybackFailed && resolvedStream != null -> {
                     val stream = resolvedStream!!
-                    key(video.id, stream.url) {
+                    key(video.id, stream.url, retryNonce) {
                         NativeVideoViewPlayer(
                             streamUrl = stream.url,
                             headers = stream.headers,
-                            onPlaybackFailed = { forceWebPlayer = true },
+                            onPlaybackFailed = { streamPlaybackFailed = true },
                         )
                     }
                 }
 
                 else -> {
-                    key(video.id, forceWebPlayer) {
-                        YouTubeNoCookieWebPlayer(videoId = video.id)
-                    }
+                    BotRecoveryViewport(
+                        onSignIn = onOpenSignIn,
+                        onRetry = { retryNonce += 1 },
+                        onOpenSettings = onOpenSettings,
+                    )
                 }
             }
         }
 
-        // Video Metadata + Up Next Queue
+        // Video Metadata + Infinite Up Next Queue
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
@@ -278,6 +289,95 @@ fun PlayerScreen(
                     onClick = { onSelectVideo(nextVideo) },
                 )
             }
+
+            if (isLoadingMoreUpNext) {
+                item(key = "upnext_loading") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(24.dp),
+                            strokeWidth = 2.5.dp,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BotRecoveryViewport(
+    onSignIn: () -> Unit,
+    onRetry: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF141116))
+            .padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Shield,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(28.dp),
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = "Cloud emulator IP blocked by YouTube",
+            style = MaterialTheme.typography.titleSmall,
+            color = Color.White,
+            textAlign = TextAlign.Center,
+        )
+        Text(
+            text = "Sign in once to unlock playback in preview, or connect your backend.",
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White.copy(alpha = 0.72f),
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 2.dp, bottom = 10.dp),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = onSignIn,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier.testTag("player_signin_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Login,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Sign In", style = MaterialTheme.typography.labelMedium)
+            }
+            OutlinedButton(
+                onClick = onRetry,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier.testTag("player_retry_stream_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Refresh,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Retry", style = MaterialTheme.typography.labelMedium)
+            }
+            OutlinedButton(
+                onClick = onOpenSettings,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                modifier = Modifier.testTag("player_server_button"),
+            ) {
+                Text("Server", style = MaterialTheme.typography.labelMedium)
+            }
         }
     }
 }
@@ -289,7 +389,6 @@ private fun NativeVideoViewPlayer(
     onPlaybackFailed: (() -> Unit)?,
 ) {
     var isBuffering by remember { mutableStateOf(true) }
-    var playbackError by remember { mutableStateOf<String?>(null) }
     var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
 
     DisposableEffect(Unit) {
@@ -312,7 +411,6 @@ private fun NativeVideoViewPlayer(
                     setMediaController(controller)
                     setOnPreparedListener { mp ->
                         isBuffering = false
-                        playbackError = null
                         mp.setOnInfoListener { _, what, _ ->
                             when (what) {
                                 MediaPlayer.MEDIA_INFO_BUFFERING_START -> {
@@ -330,13 +428,9 @@ private fun NativeVideoViewPlayer(
                         }
                         start()
                     }
-                    setOnErrorListener { _, what, extra ->
+                    setOnErrorListener { _, _, _ ->
                         isBuffering = false
-                        if (onPlaybackFailed != null) {
-                            onPlaybackFailed()
-                        } else {
-                            playbackError = "Stream playback error ($what, $extra)"
-                        }
+                        onPlaybackFailed?.invoke()
                         true
                     }
                     if (headers.isNotEmpty()) {
@@ -354,102 +448,6 @@ private fun NativeVideoViewPlayer(
             CircularProgressIndicator(
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(40.dp),
-            )
-        }
-
-        playbackError?.let { err ->
-            Text(
-                text = err,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(16.dp),
-            )
-        }
-    }
-}
-
-@SuppressLint("SetJavaScriptEnabled")
-@Composable
-private fun YouTubeNoCookieWebPlayer(videoId: String) {
-    var isLoading by remember { mutableStateOf(true) }
-    var webViewRef by remember { mutableStateOf<WebView?>(null) }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            webViewRef?.apply {
-                stopLoading()
-                loadUrl("about:blank")
-                destroy()
-            }
-        }
-    }
-
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { context ->
-                WebView(context).apply {
-                    layoutParams = ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                    )
-                    setBackgroundColor(android.graphics.Color.BLACK)
-                    val currentWebView = this
-                    CookieManager.getInstance().apply {
-                        setAcceptCookie(true)
-                        setAcceptThirdPartyCookies(currentWebView, true)
-                    }
-                    settings.apply {
-                        javaScriptEnabled = true
-                        domStorageEnabled = true
-                        mediaPlaybackRequiresUserGesture = false
-                        loadWithOverviewMode = true
-                        useWideViewPort = true
-                        userAgentString = CHROME_MOBILE_UA
-                        mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                    }
-                    webChromeClient = WebChromeClient()
-                    webViewClient = object : WebViewClient() {
-                        override fun onPageFinished(view: WebView?, url: String?) {
-                            isLoading = false
-                        }
-                    }
-
-                    val embedHtml = """
-                        <!DOCTYPE html>
-                        <html>
-                        <head>
-                          <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
-                          <style>
-                            html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
-                            iframe { width: 100%; height: 100%; border: 0; }
-                          </style>
-                        </head>
-                        <body>
-                          <iframe
-                            src="https://www.youtube-nocookie.com/embed/$videoId?autoplay=1&playsinline=1&rel=0&modestbranding=1"
-                            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
-                            allowfullscreen>
-                          </iframe>
-                        </body>
-                        </html>
-                    """.trimIndent()
-                    loadDataWithBaseURL(
-                        "https://www.youtube-nocookie.com",
-                        embedHtml,
-                        "text/html",
-                        "UTF-8",
-                        null,
-                    )
-                    webViewRef = this
-                }
-            },
-        )
-
-        if (isLoading) {
-            CircularProgressIndicator(
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(36.dp),
             )
         }
     }

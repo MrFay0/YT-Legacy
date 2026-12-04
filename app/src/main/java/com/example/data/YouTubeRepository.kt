@@ -1,5 +1,6 @@
 package com.example.data
 
+import android.webkit.CookieManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -10,18 +11,38 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.net.URLEncoder
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 class YouTubeRepository {
 
     private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
+
+    private val relayClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val streamCache = mutableMapOf<String, Pair<Long, ResolvedStream>>()
+
+    @Volatile
+    private var cachedVisitorData: String? = null
+
+    @Volatile
+    private var cachedInvidiousInstances: List<String> = emptyList()
+
+    @Volatile
+    private var invidiousFetchedAtMs: Long = 0L
+
+    fun clearStreamCache() {
+        streamCache.clear()
+    }
 
     suspend fun resolveDirectStream(videoId: String): ResolvedStream? =
         withContext(Dispatchers.IO) {
@@ -29,6 +50,11 @@ class YouTubeRepository {
             streamCache[videoId]?.let { (expiresAt, cached) ->
                 if (now < expiresAt) return@withContext cached
             }
+
+            // Tier 1: Direct InnerTube with visitorData + optional WebView cookies/SAPISIDHASH
+            val visitorData = fetchVisitorData()
+            val cookieHeader = getYouTubeCookies()
+            val sapisidAuth = buildSapisidAuthHeader(cookieHeader)
 
             val clients = listOf(
                 InnerTubeClientConfig(
@@ -46,6 +72,20 @@ class YouTubeRepository {
                         put("androidSdkVersion", 32)
                         put("hl", "en")
                         put("gl", "US")
+                        if (!visitorData.isNullOrBlank()) put("visitorData", visitorData)
+                    },
+                ),
+                InnerTubeClientConfig(
+                    name = "TVHTML5",
+                    version = "7.20250101.10.00",
+                    userAgent = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
+                    clientIdHeader = "7",
+                    payloadClient = JSONObject().apply {
+                        put("clientName", "TVHTML5")
+                        put("clientVersion", "7.20250101.10.00")
+                        put("hl", "en")
+                        put("gl", "US")
+                        if (!visitorData.isNullOrBlank()) put("visitorData", visitorData)
                     },
                 ),
                 InnerTubeClientConfig(
@@ -62,49 +102,110 @@ class YouTubeRepository {
                         put("osVersion", "18.1.0.22B83")
                         put("hl", "en")
                         put("gl", "US")
+                        if (!visitorData.isNullOrBlank()) put("visitorData", visitorData)
                     },
                 ),
                 InnerTubeClientConfig(
-                    name = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
-                    version = "2.0",
-                    userAgent = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
-                    clientIdHeader = "85",
+                    name = "WEB_EMBEDDED_PLAYER",
+                    version = "1.20250101.01.00",
+                    userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+                    clientIdHeader = "56",
                     payloadClient = JSONObject().apply {
-                        put("clientName", "TVHTML5_SIMPLY_EMBEDDED_PLAYER")
-                        put("clientVersion", "2.0")
+                        put("clientName", "WEB_EMBEDDED_PLAYER")
+                        put("clientVersion", "1.20250101.01.00")
                         put("hl", "en")
                         put("gl", "US")
+                        if (!visitorData.isNullOrBlank()) put("visitorData", visitorData)
                     },
                     includeThirdPartyEmbed = true,
-                ),
-                InnerTubeClientConfig(
-                    name = "ANDROID_TESTSUITE",
-                    version = "1.9",
-                    userAgent = "com.google.android.youtube/1.9 (Linux; U; Android 11) gzip",
-                    clientIdHeader = "30",
-                    payloadClient = JSONObject().apply {
-                        put("clientName", "ANDROID_TESTSUITE")
-                        put("clientVersion", "1.9")
-                        put("androidSdkVersion", 30)
-                        put("hl", "en")
-                        put("gl", "US")
-                    },
                 ),
             )
 
             for (cfg in clients) {
-                val resolved = tryResolveWithClient(videoId, cfg)
+                val resolved = tryResolveWithInnerTube(
+                    videoId = videoId,
+                    cfg = cfg,
+                    visitorData = visitorData,
+                    cookieHeader = cookieHeader,
+                    sapisidAuth = sapisidAuth,
+                )
                 if (resolved != null) {
                     streamCache[videoId] = (now + 10 * 60 * 1000L) to resolved
                     return@withContext resolved
                 }
             }
+
+            // Tier 2: Off-GCP Public Invidious Relay (bypasses Google Cloud datacenter bot blocks)
+            val relayResolved = tryResolveViaInvidiousRelays(videoId)
+            if (relayResolved != null) {
+                streamCache[videoId] = (now + 10 * 60 * 1000L) to relayResolved
+                return@withContext relayResolved
+            }
+
             null
         }
 
-    private fun tryResolveWithClient(
+    private fun fetchVisitorData(): String? {
+        cachedVisitorData?.let { return it }
+        return try {
+            val request = Request.Builder()
+                .url("https://www.youtube.com/sw.js_data")
+                .header(
+                    "User-Agent",
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                        "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+                )
+                .build()
+            client.newCall(request).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val raw = resp.body?.string().orEmpty()
+                val cleaned = raw.removePrefix(")]}'").trim()
+                val match = Regex("\"([A-Za-z0-9_%-]{16,80})\"").findAll(cleaned)
+                    .map { it.groupValues[1] }
+                    .firstOrNull { it.startsWith("Cgt") || it.startsWith("Cg") }
+                if (!match.isNullOrBlank()) {
+                    cachedVisitorData = match
+                }
+                match
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun getYouTubeCookies(): String {
+        return try {
+            CookieManager.getInstance().getCookie("https://www.youtube.com").orEmpty().trim()
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    private fun buildSapisidAuthHeader(cookieHeader: String): String? {
+        if (cookieHeader.isBlank()) return null
+        val cookies = cookieHeader.split(";").associate { part ->
+            val idx = part.indexOf('=')
+            if (idx > 0) {
+                part.substring(0, idx).trim() to part.substring(idx + 1).trim()
+            } else {
+                "" to ""
+            }
+        }
+        val sapisid = cookies["SAPISID"] ?: cookies["__Secure-3PAPISID"] ?: return null
+        val timestamp = System.currentTimeMillis() / 1000L
+        val origin = "https://www.youtube.com"
+        val input = "$timestamp $sapisid $origin"
+        val digest = MessageDigest.getInstance("SHA-1").digest(input.toByteArray(Charsets.UTF_8))
+        val hex = digest.joinToString("") { "%02x".format(it) }
+        return "SAPISIDHASH ${timestamp}_$hex"
+    }
+
+    private fun tryResolveWithInnerTube(
         videoId: String,
         cfg: InnerTubeClientConfig,
+        visitorData: String?,
+        cookieHeader: String,
+        sapisidAuth: String?,
     ): ResolvedStream? {
         return try {
             val contextObj = JSONObject().apply {
@@ -120,17 +221,28 @@ class YouTubeRepository {
                 put("racyCheckOk", true)
             }
 
-            val request = Request.Builder()
+            val reqBuilder = Request.Builder()
                 .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
                 .post(bodyJson.toString().toRequestBody(jsonMediaType))
                 .header("User-Agent", cfg.userAgent)
                 .header("X-YouTube-Client-Name", cfg.clientIdHeader)
                 .header("X-YouTube-Client-Version", cfg.version)
                 .header("Origin", "https://www.youtube.com")
+                .header("Referer", "https://www.youtube.com/watch?v=$videoId")
                 .header("Accept-Language", "en-US,en;q=0.9")
-                .build()
 
-            client.newCall(request).execute().use { response ->
+            if (!visitorData.isNullOrBlank()) {
+                reqBuilder.header("X-Goog-Visitor-Id", visitorData)
+            }
+            if (cookieHeader.isNotBlank()) {
+                reqBuilder.header("Cookie", cookieHeader)
+                if (sapisidAuth != null) {
+                    reqBuilder.header("Authorization", sapisidAuth)
+                    reqBuilder.header("X-Origin", "https://www.youtube.com")
+                }
+            }
+
+            client.newCall(reqBuilder.build()).execute().use { response ->
                 if (!response.isSuccessful) return null
                 val raw = response.body?.string().orEmpty()
                 if (raw.isEmpty()) return null
@@ -140,9 +252,11 @@ class YouTubeRepository {
                 if (status != "OK") return null
 
                 val streamingData = json.optJSONObject("streamingData") ?: return null
-                val streamHeaders = mapOf("User-Agent" to cfg.userAgent)
+                val streamHeaders = mutableMapOf("User-Agent" to cfg.userAgent)
+                if (cookieHeader.isNotBlank()) {
+                    streamHeaders["Cookie"] = cookieHeader
+                }
 
-                // Prefer HLS manifest if available (smooth adaptive playback in Android VideoView / MediaPlayer)
                 val hlsUrl = streamingData.optString("hlsManifestUrl").trim()
                 if (hlsUrl.startsWith("http")) {
                     return ResolvedStream(
@@ -152,7 +266,6 @@ class YouTubeRepository {
                     )
                 }
 
-                // Otherwise select best progressive MP4 stream with both video + audio
                 val formats = streamingData.optJSONArray("formats") ?: return null
                 var bestUrl: String? = null
                 var bestHeight = -1
@@ -189,6 +302,121 @@ class YouTubeRepository {
         }
     }
 
+    private fun tryResolveViaInvidiousRelays(videoId: String): ResolvedStream? {
+        val instances = getHealthyInvidiousInstances()
+        for (baseUrl in instances.take(5)) {
+            val resolved = queryInvidiousInstance(baseUrl, videoId)
+            if (resolved != null) return resolved
+        }
+        return null
+    }
+
+    private fun getHealthyInvidiousInstances(): List<String> {
+        val now = System.currentTimeMillis()
+        if (cachedInvidiousInstances.isNotEmpty() && now - invidiousFetchedAtMs < 15 * 60 * 1000L) {
+            return cachedInvidiousInstances
+        }
+
+        val discovered = mutableListOf<String>()
+        try {
+            val req = Request.Builder()
+                .url("https://api.invidious.io/instances.json?sort_by=health")
+                .header("User-Agent", "TabTube-Android/1.0")
+                .build()
+            relayClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val arr = JSONArray(resp.body?.string().orEmpty())
+                    for (i in 0 until arr.length()) {
+                        val entry = arr.optJSONArray(i) ?: continue
+                        val meta = entry.optJSONObject(1) ?: continue
+                        val type = meta.optString("type")
+                        val apiEnabled = meta.optBoolean("api", false)
+                        val uri = meta.optString("uri").trim().trimEnd('/')
+                        if (type == "https" && apiEnabled && uri.startsWith("https://")) {
+                            discovered.add(uri)
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            // Fall through to curated fallback list below.
+        }
+
+        val fallbacks = listOf(
+            "https://inv.nadeko.net",
+            "https://yewtu.be",
+            "https://invidious.nerdvpn.de",
+            "https://invidious.jing.rocks",
+            "https://iv.datura.network",
+        )
+        val combined = (discovered + fallbacks).distinct()
+        cachedInvidiousInstances = combined
+        invidiousFetchedAtMs = now
+        return combined
+    }
+
+    private fun queryInvidiousInstance(baseUrl: String, videoId: String): ResolvedStream? {
+        return try {
+            val req = Request.Builder()
+                .url("$baseUrl/api/v1/videos/$videoId?local=true")
+                .header("User-Agent", "TabTube-Android/1.0")
+                .header("Accept", "application/json")
+                .build()
+            relayClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val body = resp.body?.string().orEmpty()
+                if (!body.trimStart().startsWith("{")) return null
+
+                val json = JSONObject(body)
+                val streams = json.optJSONArray("formatStreams") ?: return null
+                var bestUrl: String? = null
+                var bestRes = -1
+                var bestQuality = "Relay MP4"
+
+                for (i in 0 until streams.length()) {
+                    val item = streams.optJSONObject(i) ?: continue
+                    val container = item.optString("container").lowercase()
+                    val rawUrl = item.optString("url").trim()
+                    if (container != "mp4" || rawUrl.isEmpty()) continue
+
+                    val fullUrl = when {
+                        rawUrl.startsWith("http://") || rawUrl.startsWith("https://") -> rawUrl
+                        rawUrl.startsWith("/") -> "$baseUrl$rawUrl"
+                        else -> "$baseUrl/$rawUrl"
+                    }
+                    // Force proxied local=true playback via the relay server so GCP IP isn't blocked by googlevideo
+                    val proxiedUrl = if (fullUrl.contains("local=true")) {
+                        fullUrl
+                    } else if (fullUrl.startsWith(baseUrl)) {
+                        if (fullUrl.contains("?")) "$fullUrl&local=true" else "$fullUrl?local=true"
+                    } else {
+                        fullUrl
+                    }
+
+                    val quality = item.optString("qualityLabel", "360p")
+                    val res = quality.filter { it.isDigit() }.toIntOrNull() ?: 360
+                    if (res > bestRes) {
+                        bestRes = res
+                        bestUrl = proxiedUrl
+                        bestQuality = "Relay $quality"
+                    }
+                }
+
+                if (bestUrl != null) {
+                    ResolvedStream(
+                        url = bestUrl,
+                        headers = mapOf("User-Agent" to "TabTube-Android/1.0"),
+                        label = bestQuality,
+                    )
+                } else {
+                    null
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private data class InnerTubeClientConfig(
         val name: String,
         val version: String,
@@ -198,15 +426,38 @@ class YouTubeRepository {
         val includeThirdPartyEmbed: Boolean = false,
     )
 
-    suspend fun searchVideos(query: String, backendUrl: String): List<VideoItem> =
+    suspend fun searchVideos(
+        query: String,
+        backendUrl: String,
+        continuationToken: String? = null,
+        pageIndex: Int = 0,
+    ): PagedVideoResult =
         withContext(Dispatchers.IO) {
             val normalizedBackend = backendUrl.trim().trimEnd('/')
             if (normalizedBackend.startsWith("http://") || normalizedBackend.startsWith("https://")) {
-                searchViaCustomBackend(query, normalizedBackend)
+                val expandedQuery = expandQueryForPage(query, pageIndex)
+                PagedVideoResult(
+                    items = searchViaCustomBackend(expandedQuery, normalizedBackend),
+                    continuationToken = null,
+                )
+            } else if (!continuationToken.isNullOrBlank()) {
+                val continued = fetchYouTubeContinuation(continuationToken, isShorts = false)
+                if (continued.items.isNotEmpty()) {
+                    continued
+                } else {
+                    searchDirectlyOnYouTube(expandQueryForPage(query, pageIndex))
+                }
             } else {
-                searchDirectlyOnYouTube(query)
+                searchDirectlyOnYouTube(expandQueryForPage(query, pageIndex))
             }
         }
+
+    private fun expandQueryForPage(baseQuery: String, pageIndex: Int): String {
+        if (pageIndex <= 0) return baseQuery
+        val modifiers = listOf("latest", "popular", "best", "viral", "new", "highlights", "top", "2026", "full", "clips")
+        val suffix = modifiers[(pageIndex - 1) % modifiers.size]
+        return "$baseQuery $suffix"
+    }
 
     private fun searchViaCustomBackend(query: String, backendUrl: String): List<VideoItem> {
         val encoded = URLEncoder.encode(query, "UTF-8")
@@ -244,7 +495,7 @@ class YouTubeRepository {
         }
     }
 
-    private fun searchDirectlyOnYouTube(query: String): List<VideoItem> {
+    private fun searchDirectlyOnYouTube(query: String): PagedVideoResult {
         val encoded = URLEncoder.encode(query, "UTF-8")
         val url = "https://www.youtube.com/results?search_query=$encoded&sp=EgIQAQ%253D%253D&hl=en&gl=US"
         val request = Request.Builder()
@@ -269,18 +520,125 @@ class YouTubeRepository {
             val root = JSONObject(jsonText)
             val collected = mutableListOf<VideoItem>()
             val seenIds = mutableSetOf<String>()
-            collectVideoRenderers(root, collected, seenIds, maxItems = 20)
-            return collected
+            collectVideoRenderers(root, collected, seenIds, maxItems = 30)
+            val nextToken = extractContinuationToken(root)
+            return PagedVideoResult(items = collected, continuationToken = nextToken)
         }
     }
 
-    suspend fun fetchShorts(topic: String, backendUrl: String): List<VideoItem> =
+    private fun fetchYouTubeContinuation(
+        token: String,
+        isShorts: Boolean,
+    ): PagedVideoResult {
+        return try {
+            val bodyJson = JSONObject().apply {
+                put(
+                    "context",
+                    JSONObject().put(
+                        "client",
+                        JSONObject().apply {
+                            put("clientName", "WEB")
+                            put("clientVersion", "2.20250101.00.00")
+                            put("hl", "en")
+                            put("gl", "US")
+                        }
+                    )
+                )
+                put("continuation", token)
+            }
+
+            val req = Request.Builder()
+                .url("https://www.youtube.com/youtubei/v1/search?prettyPrint=false")
+                .post(bodyJson.toString().toRequestBody(jsonMediaType))
+                .header(
+                    "User-Agent",
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                        "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+                )
+                .header("Accept-Language", "en-US,en;q=0.9")
+                .build()
+
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return PagedVideoResult(emptyList(), null)
+                val root = JSONObject(resp.body?.string().orEmpty())
+                val collected = mutableListOf<VideoItem>()
+                val seenIds = mutableSetOf<String>()
+                if (isShorts) {
+                    collectShortsRenderers(root, collected, seenIds, maxItems = 30)
+                    if (collected.size < 12) {
+                        val allVideos = mutableListOf<VideoItem>()
+                        collectVideoRenderers(root, allVideos, mutableSetOf(), maxItems = 35)
+                        for (item in allVideos) {
+                            if (collected.size >= 30) break
+                            if (isShortDuration(item.duration) && seenIds.add(item.id)) {
+                                collected.add(
+                                    item.copy(
+                                        thumbnailUrl = "https://i.ytimg.com/vi/${item.id}/hqdefault.jpg"
+                                    )
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    collectVideoRenderers(root, collected, seenIds, maxItems = 30)
+                }
+                val nextToken = extractContinuationToken(root)
+                PagedVideoResult(items = collected, continuationToken = nextToken)
+            }
+        } catch (_: Exception) {
+            PagedVideoResult(emptyList(), null)
+        }
+    }
+
+    private fun extractContinuationToken(node: Any?): String? {
+        if (node == null) return null
+        when (node) {
+            is JSONObject -> {
+                val cmd = node.optJSONObject("continuationCommand")
+                if (cmd != null) {
+                    val token = cmd.optString("token").trim()
+                    if (token.length > 12) return token
+                }
+                val keys = node.keys()
+                while (keys.hasNext()) {
+                    val found = extractContinuationToken(node.opt(keys.next()))
+                    if (found != null) return found
+                }
+            }
+
+            is JSONArray -> {
+                for (i in 0 until node.length()) {
+                    val found = extractContinuationToken(node.opt(i))
+                    if (found != null) return found
+                }
+            }
+        }
+        return null
+    }
+
+    suspend fun fetchShorts(
+        topic: String,
+        backendUrl: String,
+        continuationToken: String? = null,
+        pageIndex: Int = 0,
+    ): PagedVideoResult =
         withContext(Dispatchers.IO) {
             val normalizedBackend = backendUrl.trim().trimEnd('/')
             if (normalizedBackend.startsWith("http://") || normalizedBackend.startsWith("https://")) {
-                fetchShortsViaCustomBackend(topic, normalizedBackend)
+                val expandedTopic = expandQueryForPage(topic, pageIndex)
+                PagedVideoResult(
+                    items = fetchShortsViaCustomBackend(expandedTopic, normalizedBackend),
+                    continuationToken = null,
+                )
+            } else if (!continuationToken.isNullOrBlank()) {
+                val continued = fetchYouTubeContinuation(continuationToken, isShorts = true)
+                if (continued.items.isNotEmpty()) {
+                    continued
+                } else {
+                    fetchShortsDirectlyFromYouTube(expandQueryForPage(topic, pageIndex))
+                }
             } else {
-                fetchShortsDirectlyFromYouTube(topic)
+                fetchShortsDirectlyFromYouTube(expandQueryForPage(topic, pageIndex))
             }
         }
 
@@ -320,7 +678,7 @@ class YouTubeRepository {
         }
     }
 
-    private fun fetchShortsDirectlyFromYouTube(topic: String): List<VideoItem> {
+    private fun fetchShortsDirectlyFromYouTube(topic: String): PagedVideoResult {
         val searchQuery = if (topic.isBlank() || topic.equals("For You", ignoreCase = true)) {
             "#shorts viral trending"
         } else {
@@ -351,15 +709,13 @@ class YouTubeRepository {
             val collected = mutableListOf<VideoItem>()
             val seenIds = mutableSetOf<String>()
 
-            // Pass 1: Dedicated Shorts / Reel renderers
-            collectShortsRenderers(root, collected, seenIds, maxItems = 20)
+            collectShortsRenderers(root, collected, seenIds, maxItems = 30)
 
-            // Pass 2: Supplement with short-duration videos (<= 65s) if needed
-            if (collected.size < 10) {
+            if (collected.size < 12) {
                 val allVideos = mutableListOf<VideoItem>()
-                collectVideoRenderers(root, allVideos, mutableSetOf(), maxItems = 25)
+                collectVideoRenderers(root, allVideos, mutableSetOf(), maxItems = 35)
                 for (item in allVideos) {
-                    if (collected.size >= 20) break
+                    if (collected.size >= 30) break
                     if (isShortDuration(item.duration) && seenIds.add(item.id)) {
                         collected.add(
                             item.copy(
@@ -370,7 +726,8 @@ class YouTubeRepository {
                 }
             }
 
-            return collected
+            val nextToken = extractContinuationToken(root)
+            return PagedVideoResult(items = collected, continuationToken = nextToken)
         }
     }
 

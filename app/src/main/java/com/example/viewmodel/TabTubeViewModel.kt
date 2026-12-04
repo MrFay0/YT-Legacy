@@ -24,14 +24,18 @@ data class TabTubeUiState(
     val activeCategory: String = "Trending",
     val videos: List<VideoItem> = emptyList(),
     val isLoading: Boolean = false,
+    val isLoadingMoreVideos: Boolean = false,
     val errorMessage: String? = null,
     val selectedVideo: VideoItem? = null,
     val shorts: List<VideoItem> = emptyList(),
     val activeShortsTopic: String = "For You",
     val isLoadingShorts: Boolean = false,
+    val isLoadingMoreShorts: Boolean = false,
     val shortsError: String? = null,
     val backendUrl: String = "",
     val showSettingsDialog: Boolean = false,
+    val showSignInScreen: Boolean = false,
+    val authGeneration: Int = 0,
     val releaseCheckStatus: String? = null,
     val isCheckingRelease: Boolean = false,
 ) {
@@ -69,7 +73,16 @@ class TabTubeViewModel(application: Application) : AndroidViewModel(application)
     private val prefs = application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val repository = YouTubeRepository()
     private var searchJob: Job? = null
+    private var loadMoreVideosJob: Job? = null
     private var shortsJob: Job? = null
+    private var loadMoreShortsJob: Job? = null
+
+    private var currentVideoSearchTerm: String = "trending videos 2026"
+    private var videosContinuationToken: String? = null
+    private var videosPageIndex: Int = 0
+
+    private var shortsContinuationToken: String? = null
+    private var shortsPageIndex: Int = 0
 
     private val _uiState = MutableStateFlow(
         TabTubeUiState(
@@ -107,13 +120,35 @@ class TabTubeViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun retrySearch() {
-        val state = _uiState.value
-        val term = if (state.query.isNotBlank()) {
-            state.query.trim()
-        } else {
-            CATEGORIES.firstOrNull { it.first == state.activeCategory }?.second ?: "trending videos"
+        executeSearch(currentVideoSearchTerm)
+    }
+
+    fun loadMoreVideos() {
+        if (_uiState.value.isLoading || _uiState.value.isLoadingMoreVideos) return
+        loadMoreVideosJob?.cancel()
+        loadMoreVideosJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingMoreVideos = true) }
+            try {
+                videosPageIndex += 1
+                val paged = repository.searchVideos(
+                    query = currentVideoSearchTerm,
+                    backendUrl = _uiState.value.backendUrl,
+                    continuationToken = videosContinuationToken,
+                    pageIndex = videosPageIndex,
+                )
+                videosContinuationToken = paged.continuationToken
+                _uiState.update { state ->
+                    val existingIds = state.videos.mapTo(HashSet()) { it.id }
+                    val uniqueNew = paged.items.filter { existingIds.add(it.id) }
+                    state.copy(
+                        videos = state.videos + uniqueNew,
+                        isLoadingMoreVideos = false,
+                    )
+                }
+            } catch (_: Exception) {
+                _uiState.update { it.copy(isLoadingMoreVideos = false) }
+            }
         }
-        executeSearch(term)
     }
 
     fun selectShortsTopic(topic: String) {
@@ -125,17 +160,54 @@ class TabTubeViewModel(application: Application) : AndroidViewModel(application)
         loadShorts(_uiState.value.activeShortsTopic)
     }
 
+    fun loadMoreShorts() {
+        if (_uiState.value.isLoadingShorts || _uiState.value.isLoadingMoreShorts) return
+        loadMoreShortsJob?.cancel()
+        loadMoreShortsJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingMoreShorts = true) }
+            try {
+                shortsPageIndex += 1
+                val paged = repository.fetchShorts(
+                    topic = _uiState.value.activeShortsTopic,
+                    backendUrl = _uiState.value.backendUrl,
+                    continuationToken = shortsContinuationToken,
+                    pageIndex = shortsPageIndex,
+                )
+                shortsContinuationToken = paged.continuationToken
+                _uiState.update { state ->
+                    val existingIds = state.shorts.mapTo(HashSet()) { it.id }
+                    val uniqueNew = paged.items.filter { existingIds.add(it.id) }
+                    state.copy(
+                        shorts = state.shorts + uniqueNew,
+                        isLoadingMoreShorts = false,
+                    )
+                }
+            } catch (_: Exception) {
+                _uiState.update { it.copy(isLoadingMoreShorts = false) }
+            }
+        }
+    }
+
     private fun loadShorts(topic: String) {
         shortsJob?.cancel()
+        loadMoreShortsJob?.cancel()
+        shortsContinuationToken = null
+        shortsPageIndex = 0
         shortsJob = viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingShorts = true, shortsError = null) }
+            _uiState.update { it.copy(isLoadingShorts = true, isLoadingMoreShorts = false, shortsError = null) }
             try {
-                val results = repository.fetchShorts(topic, _uiState.value.backendUrl)
+                val paged = repository.fetchShorts(
+                    topic = topic,
+                    backendUrl = _uiState.value.backendUrl,
+                    continuationToken = null,
+                    pageIndex = 0,
+                )
+                shortsContinuationToken = paged.continuationToken
                 _uiState.update {
                     it.copy(
-                        shorts = results,
+                        shorts = paged.items,
                         isLoadingShorts = false,
-                        shortsError = if (results.isEmpty()) "No Shorts found for \"$topic\"" else null,
+                        shortsError = if (paged.items.isEmpty()) "No Shorts found for \"$topic\"" else null,
                     )
                 }
             } catch (e: Exception) {
@@ -151,15 +223,25 @@ class TabTubeViewModel(application: Application) : AndroidViewModel(application)
 
     private fun executeSearch(searchTerm: String) {
         searchJob?.cancel()
+        loadMoreVideosJob?.cancel()
+        currentVideoSearchTerm = searchTerm
+        videosContinuationToken = null
+        videosPageIndex = 0
         searchJob = viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            _uiState.update { it.copy(isLoading = true, isLoadingMoreVideos = false, errorMessage = null) }
             try {
-                val results = repository.searchVideos(searchTerm, _uiState.value.backendUrl)
+                val paged = repository.searchVideos(
+                    query = searchTerm,
+                    backendUrl = _uiState.value.backendUrl,
+                    continuationToken = null,
+                    pageIndex = 0,
+                )
+                videosContinuationToken = paged.continuationToken
                 _uiState.update {
                     it.copy(
-                        videos = results,
+                        videos = paged.items,
                         isLoading = false,
-                        errorMessage = if (results.isEmpty()) "No videos found for \"$searchTerm\"" else null,
+                        errorMessage = if (paged.items.isEmpty()) "No videos found for \"$searchTerm\"" else null,
                     )
                 }
             } catch (e: Exception) {
@@ -183,6 +265,20 @@ class TabTubeViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(selectedVideo = null) }
     }
 
+    fun openSignIn() {
+        _uiState.update { it.copy(showSignInScreen = true, showSettingsDialog = false) }
+    }
+
+    fun closeSignIn() {
+        repository.clearStreamCache()
+        _uiState.update {
+            it.copy(
+                showSignInScreen = false,
+                authGeneration = it.authGeneration + 1,
+            )
+        }
+    }
+
     fun openSettings() {
         _uiState.update { it.copy(showSettingsDialog = true, releaseCheckStatus = null) }
     }
@@ -194,6 +290,7 @@ class TabTubeViewModel(application: Application) : AndroidViewModel(application)
     fun saveBackendUrl(rawUrl: String) {
         val cleaned = rawUrl.trim().trimEnd('/')
         prefs.edit().putString(KEY_BACKEND_URL, cleaned).apply()
+        repository.clearStreamCache()
         _uiState.update { it.copy(backendUrl = cleaned, showSettingsDialog = false) }
         if (_uiState.value.activeTab == AppTab.SHORTS) {
             retryShorts()

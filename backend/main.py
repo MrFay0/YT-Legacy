@@ -139,9 +139,10 @@ def _extract_stream_sync(video_id: str) -> Tuple[str, Dict[str, str]]:
         "noplaylist": True,
         "skip_download": True,
         "socket_timeout": 15,
+        "source_address": "0.0.0.0",
         "extractor_args": {
             "youtube": {
-                "player_client": ["android_vr", "tv_embedded", "ios", "web"],
+                "player_client": ["tv", "android_vr", "mweb", "ios", "web"],
             }
         },
     }

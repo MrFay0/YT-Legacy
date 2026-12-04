@@ -1,14 +1,8 @@
 package com.example.ui
 
-import android.annotation.SuppressLint
 import android.media.MediaPlayer
 import android.net.Uri
 import android.view.ViewGroup
-import android.webkit.CookieManager
-import android.webkit.WebChromeClient
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.widget.VideoView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -20,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -31,7 +26,9 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Login
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SwipeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -42,6 +39,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,6 +47,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -59,6 +58,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -70,14 +70,13 @@ import com.example.viewmodel.TabTubeUiState
 import com.example.viewmodel.TabTubeViewModel
 import java.net.URLEncoder
 
-private const val SHORTS_CHROME_UA =
-    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.6478.122 Mobile Safari/537.36"
-
 @Composable
 fun ShortsScreen(
     uiState: TabTubeUiState,
     onResolveStream: suspend (String) -> ResolvedStream?,
     onSelectTopic: (String) -> Unit,
+    onLoadMore: () -> Unit,
+    onOpenSignIn: () -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -156,7 +155,7 @@ fun ShortsScreen(
             }
         }
 
-        // Full-Height Vertical Swipe Pager
+        // Full-Height Infinite Vertical Swipe Pager
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -221,6 +220,13 @@ fun ShortsScreen(
                         pageCount = { uiState.shorts.size },
                     )
 
+                    // Trigger infinite pagination automatically as user nears the end of loaded Shorts.
+                    LaunchedEffect(pagerState.currentPage, uiState.shorts.size) {
+                        if (pagerState.currentPage >= uiState.shorts.size - 4) {
+                            onLoadMore()
+                        }
+                    }
+
                     VerticalPager(
                         state = pagerState,
                         modifier = Modifier
@@ -232,11 +238,13 @@ fun ShortsScreen(
                         val isCurrentPage = pagerState.settledPage == page
                         ShortReelPage(
                             shortItem = shortItem,
-                            indexLabel = "${page + 1} / ${uiState.shorts.size}",
+                            indexLabel = "#${page + 1}",
                             isActive = isCurrentPage,
                             backendUrl = uiState.backendUrl,
                             isUsingCustomBackend = uiState.isUsingCustomBackend,
+                            authGeneration = uiState.authGeneration,
                             onResolveStream = onResolveStream,
+                            onOpenSignIn = onOpenSignIn,
                         )
                     }
                 }
@@ -252,17 +260,25 @@ private fun ShortReelPage(
     isActive: Boolean,
     backendUrl: String,
     isUsingCustomBackend: Boolean,
+    authGeneration: Int,
     onResolveStream: suspend (String) -> ResolvedStream?,
+    onOpenSignIn: () -> Unit,
 ) {
-    var isResolving by remember(shortItem.id, isActive) {
+    var retryNonce by remember(shortItem.id) { mutableIntStateOf(0) }
+    var isResolving by remember(shortItem.id, isActive, authGeneration, retryNonce) {
         mutableStateOf(isActive && !isUsingCustomBackend)
     }
-    var resolvedStream by remember(shortItem.id) { mutableStateOf<ResolvedStream?>(null) }
-    var useWebFallback by remember(shortItem.id) { mutableStateOf(false) }
+    var resolvedStream by remember(shortItem.id, authGeneration, retryNonce) {
+        mutableStateOf<ResolvedStream?>(null)
+    }
+    var playbackFailed by remember(shortItem.id, authGeneration, retryNonce) {
+        mutableStateOf(false)
+    }
 
-    LaunchedEffect(shortItem.id, isActive, isUsingCustomBackend) {
+    LaunchedEffect(shortItem.id, isActive, isUsingCustomBackend, authGeneration, retryNonce) {
         if (isActive && !isUsingCustomBackend && resolvedStream == null) {
             isResolving = true
+            playbackFailed = false
             resolvedStream = onResolveStream(shortItem.id)
             isResolving = false
         }
@@ -285,11 +301,11 @@ private fun ShortReelPage(
             }
 
             isUsingCustomBackend -> {
-                key(shortItem.id, backendUrl) {
+                key(shortItem.id, backendUrl, retryNonce) {
                     NativeLoopingShortVideoView(
                         streamUrl = "${backendUrl.trimEnd('/')}/stream?id=${URLEncoder.encode(shortItem.id, "UTF-8")}",
                         headers = emptyMap(),
-                        onPlaybackFailed = null,
+                        onPlaybackFailed = { playbackFailed = true },
                     )
                 }
             }
@@ -307,25 +323,86 @@ private fun ShortReelPage(
                 )
             }
 
-            !useWebFallback && resolvedStream != null -> {
+            !playbackFailed && resolvedStream != null -> {
                 val stream = resolvedStream!!
-                key(shortItem.id, stream.url) {
+                key(shortItem.id, stream.url, retryNonce) {
                     NativeLoopingShortVideoView(
                         streamUrl = stream.url,
                         headers = stream.headers,
-                        onPlaybackFailed = { useWebFallback = true },
+                        onPlaybackFailed = { playbackFailed = true },
                     )
                 }
             }
 
             else -> {
-                key(shortItem.id, useWebFallback) {
-                    YouTubeShortFallbackWebPlayer(videoId = shortItem.id)
+                AsyncImage(
+                    model = shortItem.thumbnailUrl,
+                    contentDescription = stringResource(R.string.cd_thumbnail),
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.72f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        modifier = Modifier.padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Shield,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(32.dp),
+                        )
+                        Text(
+                            text = "YouTube blocked this cloud preview IP",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White,
+                            textAlign = TextAlign.Center,
+                        )
+                        Text(
+                            text = "Sign in once to unlock Shorts playback, or swipe to try another Short.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.78f),
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = onOpenSignIn,
+                                modifier = Modifier.testTag("short_signin_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Login,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Sign In")
+                            }
+                            OutlinedButton(
+                                onClick = { retryNonce += 1 },
+                                modifier = Modifier.testTag("short_retry_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Retry")
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        // Top right counter
+        // Top right badge
         Surface(
             color = Color.Black.copy(alpha = 0.65f),
             shape = RoundedCornerShape(8.dp),
@@ -473,92 +550,6 @@ private fun NativeLoopingShortVideoView(
             },
         )
         if (isBuffering) {
-            CircularProgressIndicator(
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(36.dp),
-            )
-        }
-    }
-}
-
-@SuppressLint("SetJavaScriptEnabled")
-@Composable
-private fun YouTubeShortFallbackWebPlayer(videoId: String) {
-    var isLoading by remember { mutableStateOf(true) }
-    var webViewRef by remember { mutableStateOf<WebView?>(null) }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            webViewRef?.apply {
-                stopLoading()
-                loadUrl("about:blank")
-                destroy()
-            }
-        }
-    }
-
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { context ->
-                WebView(context).apply {
-                    layoutParams = ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                    )
-                    setBackgroundColor(android.graphics.Color.BLACK)
-                    val currentWebView = this
-                    CookieManager.getInstance().apply {
-                        setAcceptCookie(true)
-                        setAcceptThirdPartyCookies(currentWebView, true)
-                    }
-                    settings.apply {
-                        javaScriptEnabled = true
-                        domStorageEnabled = true
-                        mediaPlaybackRequiresUserGesture = false
-                        loadWithOverviewMode = true
-                        useWideViewPort = true
-                        userAgentString = SHORTS_CHROME_UA
-                        mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                    }
-                    webChromeClient = WebChromeClient()
-                    webViewClient = object : WebViewClient() {
-                        override fun onPageFinished(view: WebView?, url: String?) {
-                            isLoading = false
-                        }
-                    }
-
-                    val embedHtml = """
-                        <!DOCTYPE html>
-                        <html>
-                        <head>
-                          <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
-                          <style>
-                            html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
-                            iframe { width: 100%; height: 100%; border: 0; }
-                          </style>
-                        </head>
-                        <body>
-                          <iframe
-                            src="https://www.youtube-nocookie.com/embed/$videoId?autoplay=1&playsinline=1&loop=1&playlist=$videoId&rel=0&modestbranding=1"
-                            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
-                            allowfullscreen>
-                          </iframe>
-                        </body>
-                        </html>
-                    """.trimIndent()
-                    loadDataWithBaseURL(
-                        "https://www.youtube-nocookie.com",
-                        embedHtml,
-                        "text/html",
-                        "UTF-8",
-                        null,
-                    )
-                    webViewRef = this
-                }
-            },
-        )
-        if (isLoading) {
             CircularProgressIndicator(
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(36.dp),

@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -30,6 +31,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudQueue
+import androidx.compose.material.icons.filled.Login
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -53,6 +55,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -87,7 +91,9 @@ fun TabTubeScreen(
     onSubmitSearch: () -> Unit,
     onSelectCategory: (String) -> Unit,
     onSelectVideo: (VideoItem) -> Unit,
+    onLoadMore: () -> Unit,
     onRetry: () -> Unit,
+    onOpenSignIn: () -> Unit,
     onOpenSettings: () -> Unit,
     onDismissSettings: () -> Unit,
     onSaveBackendUrl: (String) -> Unit,
@@ -381,7 +387,20 @@ fun TabTubeScreen(
                     }
 
                     else -> {
+                        val listState = rememberLazyListState()
+                        val shouldLoadMore by remember(uiState.videos.size) {
+                            derivedStateOf {
+                                val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                                val total = listState.layoutInfo.totalItemsCount
+                                total > 0 && lastVisible >= total - 4
+                            }
+                        }
+                        LaunchedEffect(shouldLoadMore) {
+                            if (shouldLoadMore) onLoadMore()
+                        }
+
                         LazyColumn(
+                            state = listState,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .testTag("video_list"),
@@ -397,6 +416,23 @@ fun TabTubeScreen(
                                     onClick = { onSelectVideo(video) },
                                 )
                             }
+
+                            if (uiState.isLoadingMoreVideos) {
+                                item(key = "feed_loading_more") {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 14.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        CircularProgressIndicator(
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(26.dp),
+                                            strokeWidth = 2.5.dp,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -411,6 +447,7 @@ fun TabTubeScreen(
             isCheckingRelease = uiState.isCheckingRelease,
             onDismiss = onDismissSettings,
             onSave = onSaveBackendUrl,
+            onOpenSignIn = onOpenSignIn,
             onCheckRelease = onCheckRelease,
         )
     }
@@ -499,6 +536,7 @@ private fun BackendSettingsDialog(
     isCheckingRelease: Boolean,
     onDismiss: () -> Unit,
     onSave: (String) -> Unit,
+    onOpenSignIn: () -> Unit,
     onCheckRelease: () -> Unit,
 ) {
     var urlText by remember(currentBackendUrl) { mutableStateOf(currentBackendUrl) }
@@ -530,6 +568,20 @@ private fun BackendSettingsDialog(
                         .fillMaxWidth()
                         .testTag("backend_url_input"),
                 )
+                OutlinedButton(
+                    onClick = onOpenSignIn,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_signin_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Login,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Sign in to YouTube (Bypass Bot Check)")
+                }
                 OutlinedButton(
                     onClick = onCheckRelease,
                     enabled = !isCheckingRelease,
