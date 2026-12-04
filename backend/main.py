@@ -905,6 +905,62 @@ async def _extract_stream_via_invidious(
     return None
 
 
+async def _race_first_stream(
+    coros: List[Any],
+    deadline_seconds: float = 14.0,
+) -> Tuple[Optional[Tuple[str, Dict[str, str]]], List[str]]:
+    tasks = [asyncio.create_task(c) for c in coros]
+    pending = set(tasks)
+    errors: List[str] = []
+    start = time.time()
+
+    try:
+        while pending:
+            remaining = deadline_seconds - (time.time() - start)
+            if remaining <= 0:
+                errors.append("resolution timed out after 14s")
+                break
+            done, pending = await asyncio.wait(
+                pending,
+                timeout=remaining,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if not done:
+                errors.append("resolution timed out")
+                break
+            for task in done:
+                try:
+                    res = task.result()
+                    if isinstance(res, tuple) and len(res) == 2 and res[0]:
+                        return res, errors
+                except Exception as exc:
+                    errors.append(str(exc))
+        return None, errors
+    finally:
+        for t in pending:
+            t.cancel()
+
+
+async def _try_innertube_verified(
+    client: httpx.AsyncClient,
+    video_id: str,
+) -> Optional[Tuple[str, Dict[str, str]]]:
+    res = await _extract_stream_via_innertube(client, video_id)
+    if res is not None and await _probe_stream_playable(client, res[0], res[1]):
+        return res
+    return None
+
+
+async def _try_ytdlp_verified(
+    client: httpx.AsyncClient,
+    video_id: str,
+) -> Optional[Tuple[str, Dict[str, str]]]:
+    direct_url, headers = await asyncio.to_thread(_extract_stream_ytdlp_sync, video_id)
+    if await _probe_stream_playable(client, direct_url, headers):
+        return direct_url, headers
+    return None
+
+
 async def _get_stream_info(video_id: str, force_refresh: bool = False) -> Tuple[str, Dict[str, str]]:
     now = time.time()
     if not force_refresh and video_id in _stream_cache:
@@ -913,48 +969,25 @@ async def _get_stream_info(video_id: str, force_refresh: bool = False) -> Tuple[
             return cached_url, dict(cached_headers)
 
     client = await _get_client()
-    errors: List[str] = []
 
-    # Tier 1: Direct InnerTube (verified with Range probe so 403 URLs are skipped immediately)
-    try:
-        innertube_res = await _extract_stream_via_innertube(client, video_id)
-        if innertube_res is not None:
-            direct_url, headers = innertube_res
-            if await _probe_stream_playable(client, direct_url, headers):
-                _cache_stream(video_id, now, direct_url, headers)
-                return direct_url, dict(headers)
-            errors.append("innertube: upstream returned 403/unplayable")
-    except Exception as exc:
-        errors.append(f"innertube: {exc}")
-
-    # Tier 2: Off-datacenter Invidious & Piped relays in parallel (fast bypass of Render IP blocks)
-    try:
-        relay_results = await asyncio.gather(
+    # Race InnerTube, Invidious, Piped, and yt-dlp concurrently; return the FIRST verified playable stream!
+    winner, errors = await _race_first_stream(
+        [
+            _try_innertube_verified(client, video_id),
             _extract_stream_via_invidious(client, video_id),
             _extract_stream_via_piped(client, video_id),
-            return_exceptions=True,
-        )
-        for res in relay_results:
-            if isinstance(res, tuple) and len(res) == 2:
-                direct_url, headers = res
-                _cache_stream(video_id, now, direct_url, headers)
-                return direct_url, dict(headers)
-            elif isinstance(res, Exception):
-                errors.append(f"relay: {res}")
-    except Exception as exc:
-        errors.append(f"relays: {exc}")
+            _try_ytdlp_verified(client, video_id),
+        ],
+        deadline_seconds=14.0,
+    )
 
-    # Tier 3: yt-dlp (uses YOUTUBE_COOKIES env var if configured on Render)
-    try:
-        direct_url, headers = await asyncio.to_thread(_extract_stream_ytdlp_sync, video_id)
-        if await _probe_stream_playable(client, direct_url, headers):
-            _cache_stream(video_id, now, direct_url, headers)
-            return direct_url, dict(headers)
-        errors.append("yt_dlp: extracted URL returned 403/unplayable")
-    except Exception as exc:
-        errors.append(f"yt_dlp: {exc}")
+    if winner is not None:
+        direct_url, headers = winner
+        _cache_stream(video_id, now, direct_url, headers)
+        return direct_url, dict(headers)
 
-    raise RuntimeError("All stream extractors failed: " + "; ".join(errors))
+    detail = "; ".join(errors) if errors else "No playable MP4 stream returned by upstream relays"
+    raise RuntimeError(f"Could not extract stream: {detail}")
 
 
 def _cache_stream(video_id: str, now: float, direct_url: str, headers: Dict[str, str]) -> None:

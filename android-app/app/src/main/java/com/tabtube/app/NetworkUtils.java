@@ -192,6 +192,77 @@ public final class NetworkUtils {
     }
 
     /**
+     * Performs an HTTP POST with a UTF-8 JSON body over TLS 1.2 and returns the response body.
+     */
+    public static String postJson(
+            String urlString,
+            String jsonBody,
+            Map<String, String> headers,
+            int connectTimeoutMs,
+            int readTimeoutMs
+    ) throws IOException {
+        HttpURLConnection conn = null;
+        InputStream in = null;
+        ByteArrayOutputStream out = null;
+        java.io.OutputStream reqOut = null;
+        try {
+            URL url = new URL(urlString);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setInstanceFollowRedirects(true);
+            conn.setConnectTimeout(connectTimeoutMs);
+            conn.setReadTimeout(readTimeoutMs);
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setUseCaches(false);
+            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+
+            if (conn instanceof HttpsURLConnection) {
+                HttpsURLConnection httpsConn = (HttpsURLConnection) conn;
+                httpsConn.setSSLSocketFactory(getTLSSocketFactory());
+                httpsConn.setHostnameVerifier(PERMISSIVE_HOSTNAME_VERIFIER);
+            }
+
+            if (headers != null) {
+                for (Map.Entry<String, String> entry : headers.entrySet()) {
+                    if (entry.getKey() != null && entry.getValue() != null) {
+                        conn.setRequestProperty(entry.getKey(), entry.getValue());
+                    }
+                }
+            }
+
+            byte[] payload = jsonBody.getBytes("UTF-8");
+            conn.setFixedLengthStreamingMode(payload.length);
+            reqOut = conn.getOutputStream();
+            reqOut.write(payload);
+            reqOut.flush();
+            closeQuietly(reqOut);
+            reqOut = null;
+
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) {
+                String err = readErrorSnippet(conn);
+                throw new IOException("HTTP " + code + (err.length() > 0 ? ": " + err : ""));
+            }
+
+            in = new BufferedInputStream(conn.getInputStream(), IO_BUFFER_SIZE);
+            out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[IO_BUFFER_SIZE];
+            int bytesRead;
+            while ((bytesRead = in.read(buffer)) != -1) {
+                out.write(buffer, 0, bytesRead);
+            }
+            return new String(out.toByteArray(), "UTF-8");
+        } finally {
+            closeQuietly(reqOut);
+            closeQuietly(out);
+            closeQuietly(in);
+            if (conn != null) {
+                conn.disconnect();
+            }
+        }
+    }
+
+    /**
      * Performs an HTTP GET request (following redirects with TLS 1.2) and returns
      * raw response bytes (used for thumbnail loading).
      */

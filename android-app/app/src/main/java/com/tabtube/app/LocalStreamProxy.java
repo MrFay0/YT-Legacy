@@ -27,13 +27,15 @@ public final class LocalStreamProxy {
     }
 
     private final String remoteStreamUrl;
+    private final Map<String, String> extraHeaders;
     private final ErrorListener errorListener;
     private final ExecutorService executor = Executors.newCachedThreadPool();
     private ServerSocket serverSocket;
     private volatile boolean running;
 
-    public LocalStreamProxy(String remoteStreamUrl, ErrorListener errorListener) {
+    public LocalStreamProxy(String remoteStreamUrl, Map<String, String> extraHeaders, ErrorListener errorListener) {
         this.remoteStreamUrl = remoteStreamUrl;
+        this.extraHeaders = extraHeaders;
         this.errorListener = errorListener;
     }
 
@@ -98,6 +100,9 @@ public final class LocalStreamProxy {
 
             Map<String, String> forwardHeaders = new HashMap<String, String>();
             forwardHeaders.put("User-Agent", "TabTube-Android/" + BuildConfig.VERSION_NAME);
+            if (extraHeaders != null) {
+                forwardHeaders.putAll(extraHeaders);
+            }
 
             String headerLine;
             while ((headerLine = reader.readLine()) != null && headerLine.length() > 0) {
