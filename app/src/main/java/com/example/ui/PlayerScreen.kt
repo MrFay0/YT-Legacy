@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.media.MediaPlayer
 import android.net.Uri
 import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -44,6 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -61,9 +63,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.ResolvedStream
 import com.example.data.VideoItem
 import com.example.ui.theme.DurationScrim
 import java.net.URLEncoder
+
+private const val CHROME_MOBILE_UA =
+    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.6478.122 Mobile Safari/537.36"
 
 @Composable
 fun PlayerScreen(
@@ -71,12 +77,34 @@ fun PlayerScreen(
     upNext: List<VideoItem>,
     backendUrl: String,
     isUsingCustomBackend: Boolean,
+    onResolveStream: suspend (String) -> ResolvedStream?,
     onSelectVideo: (VideoItem) -> Unit,
     onClose: () -> Unit,
 ) {
     BackHandler { onClose() }
 
-    var useMobileWebFallback by remember(video.id) { mutableStateOf(false) }
+    var isResolvingNative by remember(video.id, isUsingCustomBackend) {
+        mutableStateOf(!isUsingCustomBackend)
+    }
+    var resolvedStream by remember(video.id, isUsingCustomBackend) {
+        mutableStateOf<ResolvedStream?>(null)
+    }
+    var forceWebPlayer by remember(video.id) { mutableStateOf(false) }
+
+    LaunchedEffect(video.id, isUsingCustomBackend) {
+        if (!isUsingCustomBackend) {
+            isResolvingNative = true
+            resolvedStream = onResolveStream(video.id)
+            isResolvingNative = false
+        }
+    }
+
+    val activeModeLabel = when {
+        isUsingCustomBackend -> stringResource(R.string.mode_proxy)
+        !forceWebPlayer && resolvedStream != null -> resolvedStream!!.label
+        isResolvingNative -> "Extracting stream..."
+        else -> stringResource(R.string.player_web_mode)
+    }
 
     Column(
         modifier = Modifier
@@ -113,17 +141,13 @@ fun PlayerScreen(
                     .weight(1f)
                     .padding(horizontal = 4.dp),
             )
-            if (!isUsingCustomBackend) {
+            if (!isUsingCustomBackend && resolvedStream != null) {
                 TextButton(
-                    onClick = { useMobileWebFallback = !useMobileWebFallback },
+                    onClick = { forceWebPlayer = !forceWebPlayer },
                     modifier = Modifier.testTag("toggle_web_player_button"),
                 ) {
                     Text(
-                        text = if (useMobileWebFallback) {
-                            stringResource(R.string.player_embed_mode)
-                        } else {
-                            stringResource(R.string.player_web_mode)
-                        },
+                        text = if (forceWebPlayer) "Native" else stringResource(R.string.player_web_mode),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -139,16 +163,49 @@ fun PlayerScreen(
                 .background(Color.Black),
             contentAlignment = Alignment.Center,
         ) {
-            key(video.id, isUsingCustomBackend, useMobileWebFallback, backendUrl) {
-                if (isUsingCustomBackend) {
-                    ProxyVideoViewPlayer(
-                        streamUrl = "${backendUrl.trimEnd('/')}/stream?id=${URLEncoder.encode(video.id, "UTF-8")}",
-                    )
-                } else {
-                    YouTubeWebPlayer(
-                        videoId = video.id,
-                        useMobileWebPage = useMobileWebFallback,
-                    )
+            when {
+                isUsingCustomBackend -> {
+                    key(video.id, backendUrl) {
+                        NativeVideoViewPlayer(
+                            streamUrl = "${backendUrl.trimEnd('/')}/stream?id=${URLEncoder.encode(video.id, "UTF-8")}",
+                            headers = emptyMap(),
+                            onPlaybackFailed = null,
+                        )
+                    }
+                }
+
+                isResolvingNative -> {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(36.dp),
+                        )
+                        Text(
+                            text = "Loading native stream...",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.75f),
+                        )
+                    }
+                }
+
+                !forceWebPlayer && resolvedStream != null -> {
+                    val stream = resolvedStream!!
+                    key(video.id, stream.url) {
+                        NativeVideoViewPlayer(
+                            streamUrl = stream.url,
+                            headers = stream.headers,
+                            onPlaybackFailed = { forceWebPlayer = true },
+                        )
+                    }
+                }
+
+                else -> {
+                    key(video.id, forceWebPlayer) {
+                        YouTubeNoCookieWebPlayer(videoId = video.id)
+                    }
                 }
             }
         }
@@ -177,11 +234,7 @@ fun PlayerScreen(
                             shape = RoundedCornerShape(6.dp),
                         ) {
                             Text(
-                                text = if (isUsingCustomBackend) {
-                                    stringResource(R.string.mode_proxy)
-                                } else {
-                                    stringResource(R.string.mode_direct)
-                                },
+                                text = activeModeLabel,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -230,7 +283,11 @@ fun PlayerScreen(
 }
 
 @Composable
-private fun ProxyVideoViewPlayer(streamUrl: String) {
+private fun NativeVideoViewPlayer(
+    streamUrl: String,
+    headers: Map<String, String>,
+    onPlaybackFailed: (() -> Unit)?,
+) {
     var isBuffering by remember { mutableStateOf(true) }
     var playbackError by remember { mutableStateOf<String?>(null) }
     var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
@@ -275,10 +332,18 @@ private fun ProxyVideoViewPlayer(streamUrl: String) {
                     }
                     setOnErrorListener { _, what, extra ->
                         isBuffering = false
-                        playbackError = "Stream playback error ($what, $extra)"
+                        if (onPlaybackFailed != null) {
+                            onPlaybackFailed()
+                        } else {
+                            playbackError = "Stream playback error ($what, $extra)"
+                        }
                         true
                     }
-                    setVideoURI(Uri.parse(streamUrl))
+                    if (headers.isNotEmpty()) {
+                        setVideoURI(Uri.parse(streamUrl), headers)
+                    } else {
+                        setVideoURI(Uri.parse(streamUrl))
+                    }
                     requestFocus()
                     videoViewRef = this
                 }
@@ -305,10 +370,7 @@ private fun ProxyVideoViewPlayer(streamUrl: String) {
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun YouTubeWebPlayer(
-    videoId: String,
-    useMobileWebPage: Boolean,
-) {
+private fun YouTubeNoCookieWebPlayer(videoId: String) {
     var isLoading by remember { mutableStateOf(true) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
@@ -332,12 +394,18 @@ private fun YouTubeWebPlayer(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                     )
                     setBackgroundColor(android.graphics.Color.BLACK)
+                    val currentWebView = this
+                    CookieManager.getInstance().apply {
+                        setAcceptCookie(true)
+                        setAcceptThirdPartyCookies(currentWebView, true)
+                    }
                     settings.apply {
                         javaScriptEnabled = true
                         domStorageEnabled = true
                         mediaPlaybackRequiresUserGesture = false
                         loadWithOverviewMode = true
                         useWideViewPort = true
+                        userAgentString = CHROME_MOBILE_UA
                         mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                     }
                     webChromeClient = WebChromeClient()
@@ -347,36 +415,32 @@ private fun YouTubeWebPlayer(
                         }
                     }
 
-                    if (useMobileWebPage) {
-                        loadUrl("https://m.youtube.com/watch?v=$videoId")
-                    } else {
-                        val embedHtml = """
-                            <!DOCTYPE html>
-                            <html>
-                            <head>
-                              <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
-                              <style>
-                                html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
-                                iframe { width: 100%; height: 100%; border: 0; }
-                              </style>
-                            </head>
-                            <body>
-                              <iframe
-                                src="https://www.youtube.com/embed/$videoId?autoplay=1&playsinline=1&rel=0&modestbranding=1"
-                                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
-                                allowfullscreen>
-                              </iframe>
-                            </body>
-                            </html>
-                        """.trimIndent()
-                        loadDataWithBaseURL(
-                            "https://www.youtube.com",
-                            embedHtml,
-                            "text/html",
-                            "UTF-8",
-                            null,
-                        )
-                    }
+                    val embedHtml = """
+                        <!DOCTYPE html>
+                        <html>
+                        <head>
+                          <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+                          <style>
+                            html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+                            iframe { width: 100%; height: 100%; border: 0; }
+                          </style>
+                        </head>
+                        <body>
+                          <iframe
+                            src="https://www.youtube-nocookie.com/embed/$videoId?autoplay=1&playsinline=1&rel=0&modestbranding=1"
+                            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+                            allowfullscreen>
+                          </iframe>
+                        </body>
+                        </html>
+                    """.trimIndent()
+                    loadDataWithBaseURL(
+                        "https://www.youtube-nocookie.com",
+                        embedHtml,
+                        "text/html",
+                        "UTF-8",
+                        null,
+                    )
                     webViewRef = this
                 }
             },

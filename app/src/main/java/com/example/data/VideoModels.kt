@@ -14,3 +14,9 @@ data class GitHubReleaseInfo(
     val name: String,
     val apkUrl: String?,
 )
+
+data class ResolvedStream(
+    val url: String,
+    val headers: Map<String, String>,
+    val label: String,
+)

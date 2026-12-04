@@ -46,6 +46,7 @@ public final class MainActivity extends Activity {
 
     private EditText searchInput;
     private Button searchButton;
+    private Button shortsButton;
     private Button settingsButton;
     private ProgressBar loadingProgress;
     private TextView statusText;
@@ -70,6 +71,7 @@ public final class MainActivity extends Activity {
 
         searchInput = (EditText) findViewById(R.id.et_search);
         searchButton = (Button) findViewById(R.id.btn_search);
+        shortsButton = (Button) findViewById(R.id.btn_shorts);
         settingsButton = (Button) findViewById(R.id.btn_settings);
         loadingProgress = (ProgressBar) findViewById(R.id.progress_loading);
         statusText = (TextView) findViewById(R.id.tv_status);
@@ -84,6 +86,13 @@ public final class MainActivity extends Activity {
             @Override
             public void onClick(View v) {
                 triggerSearch();
+            }
+        });
+
+        shortsButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                triggerShortsFeed();
             }
         });
 
@@ -180,17 +189,45 @@ public final class MainActivity extends Activity {
         }
 
         setLoadingState(true, getString(R.string.status_searching));
+        fetchVideoList(backendUrl, backendUrl + "/search?q=" + encodeQuery(query));
+    }
 
+    private void triggerShortsFeed() {
+        hideKeyboard();
+
+        final String backendUrl = getBackendUrl();
+        if (!isValidBackendUrl(backendUrl)) {
+            Toast.makeText(this, R.string.error_set_backend_first, Toast.LENGTH_LONG).show();
+            showBackendSettingsDialog();
+            return;
+        }
+
+        final String topic = searchInput.getText().toString().trim();
+        String endpoint = topic.length() > 0
+                ? backendUrl + "/shorts?topic=" + encodeQuery(topic)
+                : backendUrl + "/shorts";
+        setLoadingState(true, "Loading Shorts...");
+        fetchVideoList(backendUrl, endpoint);
+    }
+
+    private String encodeQuery(String value) {
+        try {
+            return URLEncoder.encode(value, "UTF-8");
+        } catch (Exception e) {
+            return value;
+        }
+    }
+
+    private void fetchVideoList(final String backendUrl, final String requestUrl) {
         searchExecutor.execute(new Runnable() {
             @Override
             public void run() {
                 try {
-                    String searchUrl = backendUrl + "/search?q=" + URLEncoder.encode(query, "UTF-8");
                     Map<String, String> headers = new HashMap<String, String>();
                     headers.put("User-Agent", "TabTube-Android/" + BuildConfig.VERSION_NAME);
                     headers.put("Accept", "application/json");
 
-                    String body = NetworkUtils.getString(searchUrl, headers);
+                    String body = NetworkUtils.getString(requestUrl, headers);
                     JSONArray jsonArray = new JSONArray(body);
 
                     final List<VideoItem> parsed = new ArrayList<VideoItem>(jsonArray.length());

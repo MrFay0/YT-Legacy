@@ -1,4 +1,5 @@
 import asyncio
+import os
 import re
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -120,15 +121,33 @@ def _extract_search_sync(query: str) -> List[Dict[str, str]]:
     return results
 
 
+def _get_cookies_file() -> Optional[str]:
+    cookies_raw = os.environ.get("YOUTUBE_COOKIES", "").strip()
+    if not cookies_raw:
+        return None
+    cookie_path = "/tmp/youtube_cookies.txt"
+    with open(cookie_path, "w", encoding="utf-8") as f:
+        f.write(cookies_raw)
+    return cookie_path
+
+
 def _extract_stream_sync(video_id: str) -> Tuple[str, Dict[str, str]]:
-    ydl_opts = {
+    ydl_opts: Dict[str, Any] = {
         "quiet": True,
         "no_warnings": True,
         "format": "best[ext=mp4][vcodec^=avc1][height<=480]/18",
         "noplaylist": True,
         "skip_download": True,
         "socket_timeout": 15,
+        "extractor_args": {
+            "youtube": {
+                "player_client": ["android_vr", "tv_embedded", "ios", "web"],
+            }
+        },
     }
+    cookie_path = _get_cookies_file()
+    if cookie_path:
+        ydl_opts["cookiefile"] = cookie_path
     url = f"https://www.youtube.com/watch?v={video_id}"
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         info = ydl.extract_info(url, download=False)
@@ -200,6 +219,16 @@ async def search_videos(q: str = Query(..., min_length=1, max_length=200)) -> Li
         return await asyncio.to_thread(_extract_search_sync, cleaned)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Search failed: {exc}")
+
+
+@app.get("/shorts")
+async def get_shorts(topic: str = Query(default="trending", max_length=120)) -> List[Dict[str, str]]:
+    cleaned = topic.strip()
+    search_query = "#shorts viral trending" if not cleaned or cleaned.lower() == "for you" else f"#shorts {cleaned}"
+    try:
+        return await asyncio.to_thread(_extract_search_sync, search_query)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Shorts fetch failed: {exc}")
 
 
 @app.api_route("/stream", methods=["GET", "HEAD"])

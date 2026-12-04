@@ -92,11 +92,12 @@ fun TabTubeScreen(
     onDismissSettings: () -> Unit,
     onSaveBackendUrl: (String) -> Unit,
     onCheckRelease: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .drawBehind {
@@ -111,8 +112,7 @@ fun TabTubeScreen(
                     )
                 )
             }
-            .statusBarsPadding()
-            .navigationBarsPadding(),
+            .statusBarsPadding(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Column(

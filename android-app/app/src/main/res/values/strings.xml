@@ -3,6 +3,7 @@
     <string name="app_name">TabTube</string>
     <string name="hint_search">Search YouTube...</string>
     <string name="action_search">Search</string>
+    <string name="action_shorts">Shorts</string>
     <string name="action_settings">Server</string>
     <string name="action_save">Save</string>
     <string name="action_cancel">Cancel</string>

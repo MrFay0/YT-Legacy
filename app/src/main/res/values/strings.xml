@@ -21,4 +21,8 @@
     <string name="cd_back">Back to videos</string>
     <string name="cd_thumbnail">Video thumbnail</string>
     <string name="cd_play_icon">TabTube icon</string>
+    <string name="nav_videos">Videos</string>
+    <string name="nav_shorts">Shorts</string>
+    <string name="shorts_loading">Loading Shorts...</string>
+    <string name="shorts_swipe_hint">Swipe up for next Short</string>
 </resources>

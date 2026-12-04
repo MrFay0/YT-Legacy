@@ -13,13 +13,23 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+enum class AppTab {
+    HOME,
+    SHORTS,
+}
+
 data class TabTubeUiState(
+    val activeTab: AppTab = AppTab.HOME,
     val query: String = "",
     val activeCategory: String = "Trending",
     val videos: List<VideoItem> = emptyList(),
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
     val selectedVideo: VideoItem? = null,
+    val shorts: List<VideoItem> = emptyList(),
+    val activeShortsTopic: String = "For You",
+    val isLoadingShorts: Boolean = false,
+    val shortsError: String? = null,
     val backendUrl: String = "",
     val showSettingsDialog: Boolean = false,
     val releaseCheckStatus: String? = null,
@@ -45,11 +55,21 @@ class TabTubeViewModel(application: Application) : AndroidViewModel(application)
             "Nature 4K" to "4k nature documentary",
             "Science" to "space science explained",
         )
+
+        val SHORTS_TOPICS = listOf(
+            "For You",
+            "Funny",
+            "Tech",
+            "Music",
+            "Gaming",
+            "Animals",
+        )
     }
 
     private val prefs = application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val repository = YouTubeRepository()
     private var searchJob: Job? = null
+    private var shortsJob: Job? = null
 
     private val _uiState = MutableStateFlow(
         TabTubeUiState(
@@ -60,6 +80,13 @@ class TabTubeViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         selectCategory("Trending")
+    }
+
+    fun selectTab(tab: AppTab) {
+        _uiState.update { it.copy(activeTab = tab, selectedVideo = null) }
+        if (tab == AppTab.SHORTS && _uiState.value.shorts.isEmpty() && !_uiState.value.isLoadingShorts) {
+            loadShorts(_uiState.value.activeShortsTopic)
+        }
     }
 
     fun onQueryChanged(newQuery: String) {
@@ -87,6 +114,39 @@ class TabTubeViewModel(application: Application) : AndroidViewModel(application)
             CATEGORIES.firstOrNull { it.first == state.activeCategory }?.second ?: "trending videos"
         }
         executeSearch(term)
+    }
+
+    fun selectShortsTopic(topic: String) {
+        _uiState.update { it.copy(activeShortsTopic = topic) }
+        loadShorts(topic)
+    }
+
+    fun retryShorts() {
+        loadShorts(_uiState.value.activeShortsTopic)
+    }
+
+    private fun loadShorts(topic: String) {
+        shortsJob?.cancel()
+        shortsJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingShorts = true, shortsError = null) }
+            try {
+                val results = repository.fetchShorts(topic, _uiState.value.backendUrl)
+                _uiState.update {
+                    it.copy(
+                        shorts = results,
+                        isLoadingShorts = false,
+                        shortsError = if (results.isEmpty()) "No Shorts found for \"$topic\"" else null,
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoadingShorts = false,
+                        shortsError = e.message ?: "Unable to load Shorts right now.",
+                    )
+                }
+            }
+        }
     }
 
     private fun executeSearch(searchTerm: String) {
@@ -117,6 +177,8 @@ class TabTubeViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(selectedVideo = video) }
     }
 
+    suspend fun resolveDirectStream(videoId: String) = repository.resolveDirectStream(videoId)
+
     fun closePlayer() {
         _uiState.update { it.copy(selectedVideo = null) }
     }
@@ -133,7 +195,11 @@ class TabTubeViewModel(application: Application) : AndroidViewModel(application)
         val cleaned = rawUrl.trim().trimEnd('/')
         prefs.edit().putString(KEY_BACKEND_URL, cleaned).apply()
         _uiState.update { it.copy(backendUrl = cleaned, showSettingsDialog = false) }
-        retrySearch()
+        if (_uiState.value.activeTab == AppTab.SHORTS) {
+            retryShorts()
+        } else {
+            retrySearch()
+        }
     }
 
     fun checkGitHubRelease() {
