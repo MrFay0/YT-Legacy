@@ -79,16 +79,14 @@ cat keystore.b64
 
 ---
 
-## 3. Configure GitHub Secrets & App Constants
+## 3. Add Your GitHub Secret & Push
 
-1. In your GitHub repository, go to **Settings -> Secrets and variables -> Actions -> New repository secret** and add all 4 secrets:
-   - `KEYSTORE_BASE64` — the single-line Base64 string from Step 2
-   - `KEYSTORE_PASSWORD` — the `-storepass` value (e.g., `ChangeMeStorePass123`)
-   - `KEY_ALIAS` — the `-alias` value (e.g., `tabtube`)
-   - `KEY_PASSWORD` — the `-keypass` value (e.g., `ChangeMeKeyPass123`)
-2. Edit `android-app/app/src/main/java/com/tabtube/app/UpdateManager.java` and replace:
-   - `GITHUB_OWNER = "YOUR_GITHUB_USERNAME"`
-   - `GITHUB_REPO = "YOUR_REPO_NAME"`
-3. *(Optional)* Edit `DEFAULT_BACKEND_URL` in `MainActivity.java` with your deployed backend URL (you can also change it anytime at runtime via the **Server** button inside the app).
-4. Push to `main`. GitHub Actions will automatically build, sign, and publish `TabTube-v1.0.<run_number>.apk` under **Releases**.
-5. Install the first APK once on your Galaxy Tab 2 (with **Settings -> Security -> Unknown sources** enabled). Every future push to `main` will automatically trigger the in-app **Update Available -> Update Now** dialog!
+1. In your GitHub repository (`MrFay0/YT-Legacy`), go to **Settings -> Secrets and variables -> Actions -> New repository secret** and add:
+   - `KEYSTORE_BASE64` — the single-line Base64 string from Step 2 (**required**)
+   - *(Optional — only needed if you changed the passwords/alias in Step 2)*:
+     - `KEYSTORE_PASSWORD` (defaults to `ChangeMeStorePass123`)
+     - `KEY_ALIAS` (defaults to `tabtube`)
+     - `KEY_PASSWORD` (defaults to `ChangeMeKeyPass123`)
+2. *(Optional)* Edit `DEFAULT_BACKEND_URL` in `MainActivity.java` with your deployed backend URL (you can also set it anytime at runtime via the **Server** button inside the app).
+3. Push to `main`. GitHub Actions will automatically build, sign, and publish `TabTube-v1.0.<run_number>.apk` under **Releases**.
+4. Install the first APK once on your Galaxy Tab 2 (with **Settings -> Security -> Unknown sources** enabled). Every future push to `main` will automatically trigger the in-app **Update Available -> Update Now** dialog!

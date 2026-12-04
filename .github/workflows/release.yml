@@ -14,7 +14,7 @@ jobs:
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up JDK 11 (Temurin)
         uses: actions/setup-java@v5
@@ -27,32 +27,43 @@ jobs:
         with:
           gradle-version: '7.6'
 
-      - name: Decode Release Keystore
+      - name: Decode and Verify Release Keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || 'ChangeMeStorePass123' }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'tabtube' }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.KEYSTORE_PASSWORD || 'ChangeMeKeyPass123' }}
         run: |
-          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
-            echo "::error::Missing signing secrets! Android rejects in-app auto-updates unless every APK is signed with the exact same keystore."
-            echo "Please generate a release keystore ONCE and add these 4 Repository Secrets in GitHub -> Settings -> Secrets and variables -> Actions:"
-            echo "  1. KEYSTORE_BASE64   (output of: base64 -w 0 release.jks)"
-            echo "  2. KEYSTORE_PASSWORD (keystore password you chose)"
-            echo "  3. KEY_ALIAS         (e.g., tabtube)"
-            echo "  4. KEY_PASSWORD      (key password you chose)"
-            echo "See README.md for 1-minute browser or Termux commands."
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::Missing KEYSTORE_BASE64 secret! Android rejects in-app auto-updates unless every APK is signed with the exact same keystore."
+            echo "Add KEYSTORE_BASE64 once in GitHub -> Settings -> Secrets and variables -> Actions -> New repository secret."
+            echo "Optional secrets (defaults used if omitted): KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD."
+            echo "See README.md for the 1-minute GitHub Codespaces or Termux command."
             exit 1
           fi
-          echo "$KEYSTORE_BASE64" | base64 --decode > android-app/app/release.jks
+
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > android-app/app/release.jks
+
+          if ! keytool -list -keystore android-app/app/release.jks -alias "$KEY_ALIAS" -storepass "$KEYSTORE_PASSWORD" >/dev/null 2>&1; then
+            echo "::error::Decoded release.jks could not be opened with KEY_ALIAS='$KEY_ALIAS' and the configured KEYSTORE_PASSWORD."
+            echo "Verify KEYSTORE_BASE64 is valid Base64 and that KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD match your keystore."
+            exit 1
+          fi
+
+      - name: Accept Android SDK Licenses
+        run: |
+          SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          if [ -n "$SDK_DIR" ] && [ -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          fi
 
       - name: Build Signed Release APK
         working-directory: android-app
         env:
           KEYSTORE_FILE: ${{ github.workspace }}/android-app/app/release.jks
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || 'ChangeMeStorePass123' }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'tabtube' }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.KEYSTORE_PASSWORD || 'ChangeMeKeyPass123' }}
         run: |
           gradle assembleRelease \
             -PappVersionCode=${{ github.run_number }} \
