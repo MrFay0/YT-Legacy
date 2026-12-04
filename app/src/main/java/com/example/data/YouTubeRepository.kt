@@ -67,12 +67,12 @@ class YouTubeRepository {
             val clients = listOf(
                 InnerTubeClientConfig(
                     name = "ANDROID_VR",
-                    version = "1.60.19",
-                    userAgent = "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+                    version = "1.65.10",
+                    userAgent = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
                     clientIdHeader = "28",
                     payloadClient = JSONObject().apply {
                         put("clientName", "ANDROID_VR")
-                        put("clientVersion", "1.60.19")
+                        put("clientVersion", "1.65.10")
                         put("deviceMake", "Oculus")
                         put("deviceModel", "Quest 3")
                         put("osName", "Android")
@@ -84,30 +84,31 @@ class YouTubeRepository {
                     },
                 ),
                 InnerTubeClientConfig(
-                    name = "TVHTML5",
-                    version = "7.20250101.10.00",
-                    userAgent = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
-                    clientIdHeader = "7",
+                    name = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+                    version = "2.0",
+                    userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+                    clientIdHeader = "85",
                     payloadClient = JSONObject().apply {
-                        put("clientName", "TVHTML5")
-                        put("clientVersion", "7.20250101.10.00")
+                        put("clientName", "TVHTML5_SIMPLY_EMBEDDED_PLAYER")
+                        put("clientVersion", "2.0")
                         put("hl", "en")
                         put("gl", "US")
                         if (!visitorData.isNullOrBlank()) put("visitorData", visitorData)
                     },
+                    includeThirdPartyEmbed = true,
                 ),
                 InnerTubeClientConfig(
                     name = "IOS",
-                    version = "19.45.4",
-                    userAgent = "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)",
+                    version = "20.10.4",
+                    userAgent = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
                     clientIdHeader = "5",
                     payloadClient = JSONObject().apply {
                         put("clientName", "IOS")
-                        put("clientVersion", "19.45.4")
+                        put("clientVersion", "20.10.4")
                         put("deviceMake", "Apple")
                         put("deviceModel", "iPhone16,2")
                         put("osName", "iPhone")
-                        put("osVersion", "18.1.0.22B83")
+                        put("osVersion", "18.3.2.22D82")
                         put("hl", "en")
                         put("gl", "US")
                         if (!visitorData.isNullOrBlank()) put("visitorData", visitorData)

@@ -10,6 +10,14 @@
         android:layout_height="match_parent"
         android:layout_gravity="center" />
 
+    <!-- Built-in WebView fallback player (100% API 16 compatible, plays on real device IP) -->
+    <WebView
+        android:id="@+id/player_webview"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#000000"
+        android:visibility="gone" />
+
     <!-- Top Control Bar -->
     <LinearLayout
         android:id="@+id/player_top_bar"
@@ -48,6 +56,18 @@
             android:textColor="#FFFFFF"
             android:textSize="15sp"
             android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btn_player_web"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginRight="6dp"
+            android:background="@drawable/bg_button_secondary"
+            android:paddingLeft="12dp"
+            android:paddingRight="12dp"
+            android:text="Web"
+            android:textColor="#FFFFFF"
+            android:textSize="13sp" />
 
         <Button
             android:id="@+id/btn_player_retry_top"
@@ -92,7 +112,7 @@
             android:textSize="14sp" />
     </LinearLayout>
 
-    <!-- Error Recovery Overlay (never stuck on spinner) -->
+    <!-- Error Recovery Overlay -->
     <LinearLayout
         android:id="@+id/player_error_container"
         android:layout_width="match_parent"
@@ -130,28 +150,40 @@
             android:orientation="horizontal">
 
             <Button
+                android:id="@+id/btn_player_error_web"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginRight="8dp"
+                android:background="@drawable/bg_button_primary"
+                android:paddingLeft="16dp"
+                android:paddingRight="16dp"
+                android:text="Web Player"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <Button
                 android:id="@+id/btn_player_error_retry"
                 android:layout_width="wrap_content"
                 android:layout_height="40dp"
-                android:layout_marginRight="10dp"
-                android:background="@drawable/bg_button_primary"
-                android:paddingLeft="20dp"
-                android:paddingRight="20dp"
+                android:layout_marginRight="8dp"
+                android:background="@drawable/bg_button_secondary"
+                android:paddingLeft="16dp"
+                android:paddingRight="16dp"
                 android:text="@string/action_retry"
                 android:textColor="#FFFFFF"
-                android:textSize="14sp"
-                android:textStyle="bold" />
+                android:textSize="13sp" />
 
             <Button
                 android:id="@+id/btn_player_error_back"
                 android:layout_width="wrap_content"
                 android:layout_height="40dp"
                 android:background="@drawable/bg_button_secondary"
-                android:paddingLeft="20dp"
-                android:paddingRight="20dp"
+                android:paddingLeft="16dp"
+                android:paddingRight="16dp"
                 android:text="@string/action_back"
                 android:textColor="#FFFFFF"
-                android:textSize="14sp" />
+                android:textSize="13sp" />
         </LinearLayout>
     </LinearLayout>
 

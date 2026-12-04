@@ -597,12 +597,12 @@ async def _extract_stream_via_innertube(
     client_configs = [
         (
             "ANDROID_VR",
-            "1.60.19",
+            "1.65.10",
             "28",
-            "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+            "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
             {
                 "clientName": "ANDROID_VR",
-                "clientVersion": "1.60.19",
+                "clientVersion": "1.65.10",
                 "deviceMake": "Oculus",
                 "deviceModel": "Quest 3",
                 "osName": "Android",
@@ -614,30 +614,30 @@ async def _extract_stream_via_innertube(
             False,
         ),
         (
-            "TVHTML5",
-            "7.20250101.10.00",
-            "7",
-            "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
+            "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+            "2.0",
+            "85",
+            CHROME_UA,
             {
-                "clientName": "TVHTML5",
-                "clientVersion": "7.20250101.10.00",
+                "clientName": "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+                "clientVersion": "2.0",
                 "hl": "en",
                 "gl": "US",
             },
-            False,
+            True,
         ),
         (
             "IOS",
-            "19.45.4",
+            "20.10.4",
             "5",
-            "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)",
+            "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
             {
                 "clientName": "IOS",
-                "clientVersion": "19.45.4",
+                "clientVersion": "20.10.4",
                 "deviceMake": "Apple",
                 "deviceModel": "iPhone16,2",
                 "osName": "iPhone",
-                "osVersion": "18.1.0.22B83",
+                "osVersion": "18.3.2.22D82",
                 "hl": "en",
                 "gl": "US",
             },
@@ -809,12 +809,30 @@ async def _extract_stream_via_piped(
     client: httpx.AsyncClient,
     video_id: str,
 ) -> Optional[Tuple[str, Dict[str, str]]]:
-    for base in CURATED_PIPED_INSTANCES:
+    instances = list(CURATED_PIPED_INSTANCES)
+    try:
+        inst_resp = await client.get(
+            "https://piped-instances.kavin.rocks/",
+            headers={"User-Agent": "TabTube-Backend/2.2"},
+            timeout=4.0,
+        )
+        if inst_resp.status_code == 200:
+            data = inst_resp.json()
+            if isinstance(data, list):
+                for entry in data:
+                    if isinstance(entry, dict):
+                        api_url = str(entry.get("api_url") or "").strip().rstrip("/")
+                        if api_url.startswith("https://") and api_url not in instances:
+                            instances.insert(0, api_url)
+    except Exception:
+        pass
+
+    for base in instances[:6]:
         try:
             resp = await client.get(
                 f"{base}/streams/{video_id}",
-                headers={"User-Agent": "TabTube-Backend/2.1", "Accept": "application/json"},
-                timeout=6.0,
+                headers={"User-Agent": "TabTube-Backend/2.2", "Accept": "application/json"},
+                timeout=5.0,
             )
             if resp.status_code != 200:
                 continue
