@@ -168,6 +168,10 @@ public final class NetworkUtils {
             );
             int code = conn.getResponseCode();
             if (code < 200 || code >= 300) {
+                String errorSnippet = readErrorSnippet(conn);
+                if (errorSnippet.length() > 0) {
+                    throw new IOException("HTTP " + code + ": " + errorSnippet);
+                }
                 throw new IOException("HTTP error " + code + " for " + urlString);
             }
             in = new BufferedInputStream(conn.getInputStream(), IO_BUFFER_SIZE);
@@ -287,6 +291,29 @@ public final class NetworkUtils {
             return Long.parseLong(headerValue.trim());
         } catch (NumberFormatException e) {
             return -1L;
+        }
+    }
+
+    private static String readErrorSnippet(HttpURLConnection conn) {
+        InputStream err = null;
+        try {
+            err = conn.getErrorStream();
+            if (err == null) {
+                return "";
+            }
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[512];
+            int total = 0;
+            int n;
+            while (total < 300 && (n = err.read(buf, 0, Math.min(buf.length, 300 - total))) != -1) {
+                out.write(buf, 0, n);
+                total += n;
+            }
+            return new String(out.toByteArray(), "UTF-8").trim();
+        } catch (Exception ignored) {
+            return "";
+        } finally {
+            closeQuietly(err);
         }
     }
 
