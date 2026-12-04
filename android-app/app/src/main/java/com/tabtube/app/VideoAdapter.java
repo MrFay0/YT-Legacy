@@ -11,13 +11,16 @@ import android.widget.TextView;
 import java.io.UnsupportedEncodingException;
 import java.net.URLEncoder;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 public final class VideoAdapter extends BaseAdapter {
 
     private final LayoutInflater inflater;
     private final ThumbnailLoader thumbnailLoader;
     private final List<VideoItem> items = new ArrayList<VideoItem>();
+    private final Set<String> seenIds = new HashSet<String>();
     private String backendBaseUrl = "";
 
     public VideoAdapter(Context context, ThumbnailLoader thumbnailLoader) {
@@ -27,11 +30,37 @@ public final class VideoAdapter extends BaseAdapter {
 
     public void setItems(List<VideoItem> newItems, String backendBaseUrl) {
         this.items.clear();
+        this.seenIds.clear();
         if (newItems != null) {
-            this.items.addAll(newItems);
+            for (int i = 0; i < newItems.size(); i++) {
+                VideoItem item = newItems.get(i);
+                if (item != null && seenIds.add(item.id)) {
+                    this.items.add(item);
+                }
+            }
         }
         this.backendBaseUrl = backendBaseUrl != null ? backendBaseUrl : "";
         notifyDataSetChanged();
+    }
+
+    public int appendItems(List<VideoItem> moreItems, String backendBaseUrl) {
+        int added = 0;
+        if (backendBaseUrl != null && backendBaseUrl.length() > 0) {
+            this.backendBaseUrl = backendBaseUrl;
+        }
+        if (moreItems != null) {
+            for (int i = 0; i < moreItems.size(); i++) {
+                VideoItem item = moreItems.get(i);
+                if (item != null && seenIds.add(item.id)) {
+                    this.items.add(item);
+                    added++;
+                }
+            }
+        }
+        if (added > 0) {
+            notifyDataSetChanged();
+        }
+        return added;
     }
 
     @Override

@@ -43,6 +43,13 @@ CURATED_INVIDIOUS_INSTANCES = [
     "https://invidious.f5.si",
 ]
 
+CURATED_PIPED_INSTANCES = [
+    "https://pipedapi.kavin.rocks",
+    "https://pipedapi.adminforge.de",
+    "https://pipedapi.leptons.xyz",
+    "https://api.piped.private.coffee",
+]
+
 # In-memory TTL caches (small footprint for 512 MB free-tier hosts).
 STREAM_CACHE_TTL_SECONDS = 900  # 15 minutes
 _stream_cache: Dict[str, Tuple[float, str, Dict[str, str]]] = {}
@@ -770,6 +777,79 @@ def _extract_stream_ytdlp_sync(video_id: str) -> Tuple[str, Dict[str, str]]:
         return str(direct_url), headers
 
 
+async def _probe_stream_playable(
+    client: httpx.AsyncClient,
+    url: str,
+    headers: Dict[str, str],
+) -> bool:
+    """Fast 5-second byte-range check so we never hand VideoView a 403/HTML URL."""
+    probe_headers = dict(headers)
+    probe_headers["Range"] = "bytes=0-1023"
+    req = client.build_request("GET", url, headers=probe_headers)
+    resp = None
+    try:
+        resp = await asyncio.wait_for(client.send(req, stream=True), timeout=6.0)
+        if resp.status_code not in (200, 206):
+            return False
+        ctype = (resp.headers.get("content-type") or "").lower()
+        if "text/html" in ctype or "application/json" in ctype:
+            return False
+        return True
+    except Exception:
+        return False
+    finally:
+        if resp is not None:
+            try:
+                await resp.aclose()
+            except Exception:
+                pass
+
+
+async def _extract_stream_via_piped(
+    client: httpx.AsyncClient,
+    video_id: str,
+) -> Optional[Tuple[str, Dict[str, str]]]:
+    for base in CURATED_PIPED_INSTANCES:
+        try:
+            resp = await client.get(
+                f"{base}/streams/{video_id}",
+                headers={"User-Agent": "TabTube-Backend/2.1", "Accept": "application/json"},
+                timeout=6.0,
+            )
+            if resp.status_code != 200:
+                continue
+            data = resp.json()
+            streams = data.get("videoStreams") or []
+            best_url: Optional[str] = None
+            best_score = -1
+
+            for item in streams:
+                if not isinstance(item, dict):
+                    continue
+                if item.get("videoOnly", True):
+                    continue
+                mime = str(item.get("mimeType") or "").lower()
+                fmt = str(item.get("format") or "").lower()
+                if "mp4" not in mime and "mpeg_4" not in fmt:
+                    continue
+                raw_url = str(item.get("url") or "").strip()
+                if not raw_url.startswith("http"):
+                    continue
+                height = int(item.get("height") or 360)
+                score = (500 if height <= 480 else 0) + min(height, 480)
+                if score > best_score:
+                    best_score = score
+                    best_url = raw_url
+
+            if best_url:
+                headers = {"User-Agent": CHROME_UA}
+                if await _probe_stream_playable(client, best_url, headers):
+                    return best_url, headers
+        except Exception:
+            continue
+    return None
+
+
 async def _extract_stream_via_invidious(
     client: httpx.AsyncClient,
     video_id: str,
@@ -779,8 +859,8 @@ async def _extract_stream_via_invidious(
         try:
             resp = await client.get(
                 f"{base}/api/v1/videos/{video_id}?local=true",
-                headers={"User-Agent": "TabTube-Backend/2.0", "Accept": "application/json"},
-                timeout=8.0,
+                headers={"User-Agent": "TabTube-Backend/2.1", "Accept": "application/json"},
+                timeout=6.0,
             )
             if resp.status_code != 200:
                 continue
@@ -817,7 +897,9 @@ async def _extract_stream_via_invidious(
                     best_url = full_url
 
             if best_url:
-                return best_url, {"User-Agent": "TabTube-Backend/2.0"}
+                headers = {"User-Agent": "TabTube-Backend/2.1"}
+                if await _probe_stream_playable(client, best_url, headers):
+                    return best_url, headers
         except Exception:
             continue
     return None
@@ -833,33 +915,44 @@ async def _get_stream_info(video_id: str, force_refresh: bool = False) -> Tuple[
     client = await _get_client()
     errors: List[str] = []
 
-    # Tier 1: Direct InnerTube (fast, tiny RAM)
+    # Tier 1: Direct InnerTube (verified with Range probe so 403 URLs are skipped immediately)
     try:
         innertube_res = await _extract_stream_via_innertube(client, video_id)
         if innertube_res is not None:
             direct_url, headers = innertube_res
-            _cache_stream(video_id, now, direct_url, headers)
-            return direct_url, dict(headers)
+            if await _probe_stream_playable(client, direct_url, headers):
+                _cache_stream(video_id, now, direct_url, headers)
+                return direct_url, dict(headers)
+            errors.append("innertube: upstream returned 403/unplayable")
     except Exception as exc:
         errors.append(f"innertube: {exc}")
 
-    # Tier 2: yt-dlp (supports YOUTUBE_COOKIES env var if configured)
+    # Tier 2: Off-datacenter Invidious & Piped relays in parallel (fast bypass of Render IP blocks)
+    try:
+        relay_results = await asyncio.gather(
+            _extract_stream_via_invidious(client, video_id),
+            _extract_stream_via_piped(client, video_id),
+            return_exceptions=True,
+        )
+        for res in relay_results:
+            if isinstance(res, tuple) and len(res) == 2:
+                direct_url, headers = res
+                _cache_stream(video_id, now, direct_url, headers)
+                return direct_url, dict(headers)
+            elif isinstance(res, Exception):
+                errors.append(f"relay: {res}")
+    except Exception as exc:
+        errors.append(f"relays: {exc}")
+
+    # Tier 3: yt-dlp (uses YOUTUBE_COOKIES env var if configured on Render)
     try:
         direct_url, headers = await asyncio.to_thread(_extract_stream_ytdlp_sync, video_id)
-        _cache_stream(video_id, now, direct_url, headers)
-        return direct_url, dict(headers)
-    except Exception as exc:
-        errors.append(f"yt_dlp: {exc}")
-
-    # Tier 3: Off-datacenter Invidious relay proxy
-    try:
-        invidious_res = await _extract_stream_via_invidious(client, video_id)
-        if invidious_res is not None:
-            direct_url, headers = invidious_res
+        if await _probe_stream_playable(client, direct_url, headers):
             _cache_stream(video_id, now, direct_url, headers)
             return direct_url, dict(headers)
+        errors.append("yt_dlp: extracted URL returned 403/unplayable")
     except Exception as exc:
-        errors.append(f"invidious: {exc}")
+        errors.append(f"yt_dlp: {exc}")
 
     raise RuntimeError("All stream extractors failed: " + "; ".join(errors))
 
@@ -876,16 +969,25 @@ def _cache_stream(video_id: str, now: float, direct_url: str, headers: Dict[str,
 # HTTP Routes
 # ---------------------------------------------------------------------------
 
+PAGE_MODIFIERS = ("latest", "popular", "best", "viral", "new", "highlights", "top", "2026", "full", "clips")
+
+
+def _expand_query(base: str, page: int) -> str:
+    if page <= 0:
+        return base
+    return f"{base} {PAGE_MODIFIERS[(page - 1) % len(PAGE_MODIFIERS)]}"
+
+
 @app.get("/")
 @app.get("/health")
 async def health() -> JSONResponse:
-    return JSONResponse(content={"status": "ok", "service": "TabTube Backend", "version": "2.0.1"})
+    return JSONResponse(content={"status": "ok", "service": "TabTube Backend", "version": "2.1.0"})
 
 
 @app.get("/diag")
 async def diagnostics() -> JSONResponse:
     client = await _get_client()
-    report: Dict[str, Any] = {"version": "2.0.1"}
+    report: Dict[str, Any] = {"version": "2.1.0"}
     for name, fn in (
         ("youtube_html", lambda: _search_via_youtube_html(client, "music", False)),
         ("innertube", lambda: _search_via_innertube(client, "music", False)),
@@ -899,13 +1001,37 @@ async def diagnostics() -> JSONResponse:
     return JSONResponse(content=report)
 
 
+@app.get("/resolve")
+async def resolve_stream(id: str = Query(..., description="YouTube video ID")) -> JSONResponse:
+    if not VIDEO_ID_PATTERN.match(id):
+        return JSONResponse(status_code=400, content={"ok": False, "detail": "Invalid YouTube video ID"})
+    try:
+        direct_url, _headers = await _get_stream_info(id, force_refresh=False)
+        return JSONResponse(
+            content={
+                "ok": True,
+                "id": id,
+                "stream_path": f"/stream?id={id}",
+                "direct_host": urlparse(direct_url).hostname or "",
+            }
+        )
+    except Exception as exc:
+        return JSONResponse(
+            status_code=502,
+            content={"ok": False, "detail": str(exc)},
+        )
+
+
 @app.get("/search")
-async def search_videos(q: str = Query(..., min_length=1, max_length=200)) -> JSONResponse:
+async def search_videos(
+    q: str = Query(..., min_length=1, max_length=200),
+    page: int = Query(default=0, ge=0, le=50),
+) -> JSONResponse:
     cleaned = q.strip()
     if not cleaned:
         raise HTTPException(status_code=400, detail="Search query cannot be empty")
     try:
-        results = await _search_cascade(cleaned, is_shorts=False)
+        results = await _search_cascade(_expand_query(cleaned, page), is_shorts=False)
         return JSONResponse(content=results)
     except Exception as exc:
         logger.exception("Search route error: %s", exc)
@@ -916,15 +1042,18 @@ async def search_videos(q: str = Query(..., min_length=1, max_length=200)) -> JS
 
 
 @app.get("/shorts")
-async def get_shorts(topic: str = Query(default="trending", max_length=120)) -> JSONResponse:
+async def get_shorts(
+    topic: str = Query(default="trending", max_length=120),
+    page: int = Query(default=0, ge=0, le=50),
+) -> JSONResponse:
     cleaned = topic.strip()
-    search_query = (
+    base_query = (
         "#shorts viral trending"
         if not cleaned or cleaned.lower() == "for you"
         else f"#shorts {cleaned}"
     )
     try:
-        results = await _search_cascade(search_query, is_shorts=True)
+        results = await _search_cascade(_expand_query(base_query, page), is_shorts=True)
         return JSONResponse(content=results)
     except Exception as exc:
         logger.exception("Shorts route error: %s", exc)

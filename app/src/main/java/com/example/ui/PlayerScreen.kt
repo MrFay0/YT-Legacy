@@ -391,6 +391,16 @@ private fun NativeVideoViewPlayer(
     var isBuffering by remember { mutableStateOf(true) }
     var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
 
+    LaunchedEffect(streamUrl, isBuffering) {
+        if (isBuffering) {
+            kotlinx.coroutines.delay(22_000L)
+            if (isBuffering) {
+                isBuffering = false
+                onPlaybackFailed?.invoke()
+            }
+        }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
             videoViewRef?.stopPlayback()

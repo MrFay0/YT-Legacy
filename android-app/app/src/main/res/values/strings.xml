@@ -1,19 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">TabTube</string>
-    <string name="hint_search">Search YouTube...</string>
+    <string name="subtitle_live">Live YouTube</string>
+    <string name="hint_search">Search YouTube videos...</string>
     <string name="action_search">Search</string>
+    <string name="action_videos">Videos</string>
     <string name="action_shorts">Shorts</string>
     <string name="action_settings">Server</string>
     <string name="action_save">Save</string>
     <string name="action_cancel">Cancel</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_back">Back</string>
+    <string name="action_load_more">Load More Videos</string>
     <string name="settings_title">Backend Server URL</string>
-    <string name="settings_message">Enter your deployed TabTube backend URL (for example: https://tabtube.onrender.com).</string>
+    <string name="settings_message">Enter your deployed TabTube backend URL (default: https://yt-legacy.onrender.com).</string>
     <string name="settings_saved">Backend URL saved</string>
     <string name="status_configure_backend">Tap Server above to enter your backend URL.</string>
-    <string name="status_ready_to_search">Enter a keyword above to search videos.</string>
-    <string name="status_searching">Searching...</string>
-    <string name="status_no_results">No videos found.</string>
+    <string name="status_ready_to_search">Loading videos...</string>
+    <string name="status_searching">Loading videos...</string>
+    <string name="status_loading_shorts">Loading Shorts...</string>
+    <string name="status_no_results">No videos found. Try another keyword or tap Retry.</string>
+    <string name="player_connecting">Resolving video stream...</string>
+    <string name="player_buffering">Buffering video...</string>
+    <string name="player_error_title">Could not load video</string>
     <string name="error_empty_query">Please enter a search query.</string>
     <string name="error_set_backend_first">Please configure your Backend Server URL first.</string>
     <string name="error_invalid_stream">Missing video ID or backend URL.</string>

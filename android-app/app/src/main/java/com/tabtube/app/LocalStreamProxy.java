@@ -22,13 +22,19 @@ import java.util.concurrent.Executors;
  */
 public final class LocalStreamProxy {
 
+    public interface ErrorListener {
+        void onProxyError(String message);
+    }
+
     private final String remoteStreamUrl;
+    private final ErrorListener errorListener;
     private final ExecutorService executor = Executors.newCachedThreadPool();
     private ServerSocket serverSocket;
     private volatile boolean running;
 
-    public LocalStreamProxy(String remoteStreamUrl) {
+    public LocalStreamProxy(String remoteStreamUrl, ErrorListener errorListener) {
         this.remoteStreamUrl = remoteStreamUrl;
+        this.errorListener = errorListener;
     }
 
     public String start() throws IOException {
@@ -76,8 +82,9 @@ public final class LocalStreamProxy {
         OutputStream clientOut = null;
         HttpURLConnection upstream = null;
         InputStream upstreamIn = null;
+        boolean headersWritten = false;
         try {
-            client.setSoTimeout(30000);
+            client.setSoTimeout(60000);
             reader = new BufferedReader(new InputStreamReader(client.getInputStream(), "UTF-8"));
             clientOut = client.getOutputStream();
 
@@ -109,13 +116,17 @@ public final class LocalStreamProxy {
                     method,
                     forwardHeaders,
                     NetworkUtils.DEFAULT_CONNECT_TIMEOUT_MS,
-                    45000
+                    60000
             );
 
             int statusCode = upstream.getResponseCode();
             String statusMessage = upstream.getResponseMessage();
             if (statusMessage == null) {
                 statusMessage = (statusCode == 206) ? "Partial Content" : "OK";
+            }
+
+            if (statusCode >= 400 && errorListener != null) {
+                errorListener.onProxyError("Server stream returned HTTP " + statusCode);
             }
 
             StringBuilder responseHeader = new StringBuilder();
@@ -144,6 +155,7 @@ public final class LocalStreamProxy {
             responseHeader.append("Connection: close\r\n\r\n");
             clientOut.write(responseHeader.toString().getBytes("UTF-8"));
             clientOut.flush();
+            headersWritten = true;
 
             if (!"HEAD".equals(method) && statusCode >= 200 && statusCode < 400) {
                 upstreamIn = upstream.getInputStream();
@@ -154,8 +166,18 @@ public final class LocalStreamProxy {
                 }
                 clientOut.flush();
             }
-        } catch (IOException ignored) {
-            // Normal when Stagefright closes a Range socket early while seeking.
+        } catch (IOException e) {
+            if (!headersWritten && clientOut != null) {
+                try {
+                    String errResp = "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    clientOut.write(errResp.getBytes("UTF-8"));
+                    clientOut.flush();
+                } catch (IOException ignored) {
+                }
+                if (running && errorListener != null) {
+                    errorListener.onProxyError("Stream bridge failed: " + e.getMessage());
+                }
+            }
         } finally {
             NetworkUtils.closeQuietly(upstreamIn);
             if (upstream != null) {

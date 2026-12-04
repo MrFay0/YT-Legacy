@@ -137,48 +137,67 @@ class YouTubeRepository {
                     cookieHeader = cookieHeader,
                     sapisidAuth = sapisidAuth,
                 )
-                if (resolved != null) {
+                if (resolved != null && probeStreamPlayable(resolved.url, resolved.headers)) {
                     streamCache[videoId] = (now + 10 * 60 * 1000L) to resolved
                     return@withContext resolved
                 }
             }
 
-            // Tier 2: Off-GCP Public Invidious Relay (bypasses Google Cloud datacenter bot blocks)
-            val relayResolved = tryResolveViaInvidiousRelays(videoId)
-            if (relayResolved != null) {
-                streamCache[videoId] = (now + 10 * 60 * 1000L) to relayResolved
-                return@withContext relayResolved
-            }
-
-            // Tier 3: User's live Render proxy backend
+            // Tier 2: User's live Render proxy backend (/resolve pre-verifies stream playability)
             val renderResolved = tryResolveViaRenderBackend(videoId)
             if (renderResolved != null) {
                 streamCache[videoId] = (now + 10 * 60 * 1000L) to renderResolved
                 return@withContext renderResolved
             }
 
+            // Tier 3: Off-GCP Public Invidious Relay (bypasses Google Cloud datacenter bot blocks)
+            val relayResolved = tryResolveViaInvidiousRelays(videoId)
+            if (relayResolved != null && probeStreamPlayable(relayResolved.url, relayResolved.headers)) {
+                streamCache[videoId] = (now + 10 * 60 * 1000L) to relayResolved
+                return@withContext relayResolved
+            }
+
             null
         }
+
+    private fun probeStreamPlayable(url: String, headers: Map<String, String>): Boolean {
+        return try {
+            val reqBuilder = Request.Builder()
+                .url(url)
+                .get()
+                .header("Range", "bytes=0-1023")
+            for ((k, v) in headers) {
+                reqBuilder.header(k, v)
+            }
+            relayClient.newCall(reqBuilder.build()).execute().use { resp ->
+                if (resp.code != 200 && resp.code != 206) return false
+                val ctype = resp.header("Content-Type").orEmpty().lowercase()
+                !ctype.contains("text/html") && !ctype.contains("application/json")
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     private fun tryResolveViaRenderBackend(videoId: String): ResolvedStream? {
         return try {
             val encodedId = URLEncoder.encode(videoId, "UTF-8")
-            val streamUrl = "$defaultRenderBackend/stream?id=$encodedId"
+            val resolveUrl = "$defaultRenderBackend/resolve?id=$encodedId"
             val req = Request.Builder()
-                .url(streamUrl)
-                .head()
+                .url(resolveUrl)
+                .get()
                 .header("User-Agent", "TabTube-Android/1.0")
+                .header("Accept", "application/json")
                 .build()
             backendClient.newCall(req).execute().use { resp ->
-                if (resp.isSuccessful) {
-                    ResolvedStream(
-                        url = streamUrl,
-                        headers = mapOf("User-Agent" to "TabTube-Android/1.0"),
-                        label = "Render Proxy",
-                    )
-                } else {
-                    null
-                }
+                if (!resp.isSuccessful) return null
+                val json = JSONObject(resp.body?.string().orEmpty())
+                if (!json.optBoolean("ok", false)) return null
+                ResolvedStream(
+                    url = "$defaultRenderBackend/stream?id=$encodedId",
+                    headers = mapOf("User-Agent" to "TabTube-Android/1.0"),
+                    label = "Render Proxy",
+                )
             }
         } catch (_: Exception) {
             null
