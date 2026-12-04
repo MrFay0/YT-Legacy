@@ -1,3 +1,24 @@
 <resources>
     <string name="app_name">TabTube</string>
+    <string name="search_placeholder">Search YouTube videos...</string>
+    <string name="action_search">Search</string>
+    <string name="action_retry">Try Again</string>
+    <string name="action_save">Save</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_clear_backend">Use Direct YouTube</string>
+    <string name="action_check_release">Check MrFay0/YT-Legacy Release</string>
+    <string name="mode_direct">Live YouTube</string>
+    <string name="mode_proxy">Proxy Backend</string>
+    <string name="settings_title">Backend Server &amp; Updates</string>
+    <string name="settings_subtitle">Leave blank for Direct Live YouTube in Preview, or enter your deployed FastAPI backend URL (e.g. https://tabtube.onrender.com) to test /search, /stream, and /thumb.</string>
+    <string name="backend_url_label">Backend Server URL</string>
+    <string name="backend_url_placeholder">https://your-backend.onrender.com</string>
+    <string name="player_up_next">Up Next</string>
+    <string name="player_web_mode">Web Player</string>
+    <string name="player_embed_mode">Embed Player</string>
+    <string name="cd_settings">Server Settings</string>
+    <string name="cd_clear_search">Clear search query</string>
+    <string name="cd_back">Back to videos</string>
+    <string name="cd_thumbnail">Video thumbnail</string>
+    <string name="cd_play_icon">TabTube icon</string>
 </resources>
