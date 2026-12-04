@@ -1,0 +1,66 @@
+plugins {
+    id 'com.android.application'
+}
+
+def propVersionCode = project.hasProperty('appVersionCode')
+        ? project.property('appVersionCode').toString().toInteger()
+        : 1
+def propVersionName = project.hasProperty('appVersionName')
+        ? project.property('appVersionName').toString()
+        : "1.0.1"
+
+android {
+    namespace 'com.tabtube.app'
+    compileSdkVersion 30
+
+    defaultConfig {
+        applicationId "com.tabtube.app"
+        minSdkVersion 16
+        targetSdkVersion 23
+        versionCode propVersionCode
+        versionName propVersionName
+    }
+
+    signingConfigs {
+        release {
+            def ksPath = System.getenv("KEYSTORE_FILE")
+            if (ksPath != null && !ksPath.trim().isEmpty()) {
+                storeFile file(ksPath)
+                storePassword System.getenv("KEYSTORE_PASSWORD")
+                keyAlias System.getenv("KEY_ALIAS")
+                keyPassword System.getenv("KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (signingConfigs.release.storeFile != null) {
+                signingConfig signingConfigs.release
+            }
+        }
+        debug {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    lintOptions {
+        abortOnError false
+    }
+}
+
+dependencies {
+    // Strictly zero external libraries: pure Android SDK (android.*) and Java (java.*) only.
+}
