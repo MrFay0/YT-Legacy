@@ -247,19 +247,16 @@ def _collect_shorts_renderers(
 
         lockup = node.get("shortsLockupViewModel")
         if isinstance(lockup, dict):
-            vid = str(
-                lockup.get("onTap", {})
-                .get("innertubeCommand", {})
-                .get("reelWatchEndpoint", {})
-                .get("videoId")
-                or ""
-            ).strip()
+            on_tap = lockup.get("onTap") or {}
+            cmd = (on_tap.get("innertubeCommand") or {}) if isinstance(on_tap, dict) else {}
+            endpoint = (cmd.get("reelWatchEndpoint") or {}) if isinstance(cmd, dict) else {}
+            vid = str(endpoint.get("videoId") or "").strip() if isinstance(endpoint, dict) else ""
             if VIDEO_ID_PATTERN.match(vid) and vid not in seen:
                 seen.add(vid)
                 overlay = lockup.get("overlayMetadata") or {}
-                primary = overlay.get("primaryText") or {}
+                primary = (overlay.get("primaryText") or {}) if isinstance(overlay, dict) else {}
                 title = str(
-                    primary.get("content")
+                    (primary.get("content") if isinstance(primary, dict) else None)
                     or lockup.get("accessibilityText")
                     or "YouTube Short"
                 ).strip()
@@ -881,8 +878,25 @@ def _cache_stream(video_id: str, now: float, direct_url: str, headers: Dict[str,
 
 @app.get("/")
 @app.get("/health")
-async def health() -> Dict[str, str]:
-    return {"status": "ok", "service": "TabTube Backend", "version": "2.0.0"}
+async def health() -> JSONResponse:
+    return JSONResponse(content={"status": "ok", "service": "TabTube Backend", "version": "2.0.1"})
+
+
+@app.get("/diag")
+async def diagnostics() -> JSONResponse:
+    client = await _get_client()
+    report: Dict[str, Any] = {"version": "2.0.1"}
+    for name, fn in (
+        ("youtube_html", lambda: _search_via_youtube_html(client, "music", False)),
+        ("innertube", lambda: _search_via_innertube(client, "music", False)),
+        ("invidious", lambda: _search_via_invidious(client, "music", False)),
+    ):
+        try:
+            items = await fn()
+            report[name] = {"ok": True, "count": len(items)}
+        except Exception as exc:
+            report[name] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+    return JSONResponse(content=report)
 
 
 @app.get("/search")
@@ -890,8 +904,15 @@ async def search_videos(q: str = Query(..., min_length=1, max_length=200)) -> JS
     cleaned = q.strip()
     if not cleaned:
         raise HTTPException(status_code=400, detail="Search query cannot be empty")
-    results = await _search_cascade(cleaned, is_shorts=False)
-    return JSONResponse(content=results)
+    try:
+        results = await _search_cascade(cleaned, is_shorts=False)
+        return JSONResponse(content=results)
+    except Exception as exc:
+        logger.exception("Search route error: %s", exc)
+        return JSONResponse(
+            status_code=502,
+            content={"detail": f"Search error ({type(exc).__name__}): {exc}"},
+        )
 
 
 @app.get("/shorts")
@@ -902,8 +923,15 @@ async def get_shorts(topic: str = Query(default="trending", max_length=120)) -> 
         if not cleaned or cleaned.lower() == "for you"
         else f"#shorts {cleaned}"
     )
-    results = await _search_cascade(search_query, is_shorts=True)
-    return JSONResponse(content=results)
+    try:
+        results = await _search_cascade(search_query, is_shorts=True)
+        return JSONResponse(content=results)
+    except Exception as exc:
+        logger.exception("Shorts route error: %s", exc)
+        return JSONResponse(
+            status_code=502,
+            content={"detail": f"Shorts error ({type(exc).__name__}): {exc}"},
+        )
 
 
 @app.api_route("/stream", methods=["GET", "HEAD"])
