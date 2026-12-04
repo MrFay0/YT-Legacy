@@ -36,8 +36,8 @@ import javax.net.ssl.X509TrustManager;
  */
 public final class NetworkUtils {
 
-    public static final int DEFAULT_CONNECT_TIMEOUT_MS = 15000;
-    public static final int DEFAULT_READ_TIMEOUT_MS = 25000;
+    public static final int DEFAULT_CONNECT_TIMEOUT_MS = 30000;
+    public static final int DEFAULT_READ_TIMEOUT_MS = 65000;
     private static final int MAX_REDIRECTS = 10;
     private static final int IO_BUFFER_SIZE = 8192;
 

@@ -28,6 +28,14 @@ class YouTubeRepository {
         .followRedirects(true)
         .build()
 
+    private val backendClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(65, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
+
+    private val defaultRenderBackend = "https://yt-legacy.onrender.com"
+
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val streamCache = mutableMapOf<String, Pair<Long, ResolvedStream>>()
 
@@ -142,8 +150,40 @@ class YouTubeRepository {
                 return@withContext relayResolved
             }
 
+            // Tier 3: User's live Render proxy backend
+            val renderResolved = tryResolveViaRenderBackend(videoId)
+            if (renderResolved != null) {
+                streamCache[videoId] = (now + 10 * 60 * 1000L) to renderResolved
+                return@withContext renderResolved
+            }
+
             null
         }
+
+    private fun tryResolveViaRenderBackend(videoId: String): ResolvedStream? {
+        return try {
+            val encodedId = URLEncoder.encode(videoId, "UTF-8")
+            val streamUrl = "$defaultRenderBackend/stream?id=$encodedId"
+            val req = Request.Builder()
+                .url(streamUrl)
+                .head()
+                .header("User-Agent", "TabTube-Android/1.0")
+                .build()
+            backendClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    ResolvedStream(
+                        url = streamUrl,
+                        headers = mapOf("User-Agent" to "TabTube-Android/1.0"),
+                        label = "Render Proxy",
+                    )
+                } else {
+                    null
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     private fun fetchVisitorData(): String? {
         cachedVisitorData?.let { return it }
@@ -467,7 +507,7 @@ class YouTubeRepository {
             .header("Accept", "application/json")
             .build()
 
-        client.newCall(request).execute().use { response ->
+        backendClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
                 throw IOException("Backend returned HTTP ${response.code}")
             }
@@ -650,7 +690,7 @@ class YouTubeRepository {
             .header("Accept", "application/json")
             .build()
 
-        client.newCall(request).execute().use { response ->
+        backendClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
                 throw IOException("Backend /shorts returned HTTP ${response.code}")
             }

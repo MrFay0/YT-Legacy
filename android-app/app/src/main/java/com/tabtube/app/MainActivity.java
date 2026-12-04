@@ -42,7 +42,7 @@ public final class MainActivity extends Activity {
 
     private static final String PREFS_NAME = "tabtube_prefs";
     private static final String KEY_BACKEND_URL = "backend_url";
-    public static final String DEFAULT_BACKEND_URL = "YOUR_BACKEND_URL";
+    public static final String DEFAULT_BACKEND_URL = "https://yt-legacy.onrender.com";
 
     private EditText searchInput;
     private Button searchButton;
@@ -165,7 +165,7 @@ public final class MainActivity extends Activity {
         if (url == null || url.length() == 0) {
             return false;
         }
-        if (DEFAULT_BACKEND_URL.equals(url)) {
+        if ("YOUR_BACKEND_URL".equals(url)) {
             return false;
         }
         String lower = url.toLowerCase();
