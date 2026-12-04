@@ -30,25 +30,73 @@ jobs:
       - name: Decode and Verify Release Keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || 'ChangeMeStorePass123' }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'tabtube' }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.KEYSTORE_PASSWORD || 'ChangeMeKeyPass123' }}
+          SECRET_STORE_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          SECRET_KEY_PASS: ${{ secrets.KEY_PASSWORD }}
         run: |
           if [ -z "$KEYSTORE_BASE64" ]; then
-            echo "::error::Missing KEYSTORE_BASE64 secret! Android rejects in-app auto-updates unless every APK is signed with the exact same keystore."
-            echo "Add KEYSTORE_BASE64 once in GitHub -> Settings -> Secrets and variables -> Actions -> New repository secret."
-            echo "Optional secrets (defaults used if omitted): KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD."
-            echo "See README.md for the 1-minute GitHub Codespaces or Termux command."
+            echo "::error::Missing KEYSTORE_BASE64 secret! Add it under Settings -> Secrets and variables -> Actions."
             exit 1
           fi
 
-          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > android-app/app/release.jks
-
-          if ! keytool -list -keystore android-app/app/release.jks -alias "$KEY_ALIAS" -storepass "$KEYSTORE_PASSWORD" >/dev/null 2>&1; then
-            echo "::error::Decoded release.jks could not be opened with KEY_ALIAS='$KEY_ALIAS' and the configured KEYSTORE_PASSWORD."
-            echo "Verify KEYSTORE_BASE64 is valid Base64 and that KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD match your keystore."
+          # Strip whitespace/newlines and decode Base64 into release.jks
+          if ! printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > android-app/app/release.jks 2>/tmp/b64_err.txt; then
+            echo "::error::KEYSTORE_BASE64 is not valid Base64 ($(cat /tmp/b64_err.txt)). Make sure you copied ONLY the Base64 string with no extra terminal lines."
             exit 1
           fi
+
+          KS_PATH="android-app/app/release.jks"
+          KS_SIZE=$(wc -c < "$KS_PATH")
+          echo "Decoded keystore size: ${KS_SIZE} bytes"
+
+          # Resolve keystore password: use secret if provided, otherwise test standard defaults
+          RESOLVED_STORE_PASS=""
+          if [ -n "$SECRET_STORE_PASS" ]; then
+            if keytool -list -keystore "$KS_PATH" -storepass "$SECRET_STORE_PASS" >/tmp/kt_out.txt 2>&1; then
+              RESOLVED_STORE_PASS="$SECRET_STORE_PASS"
+            fi
+          else
+            for candidate in "ChangeMeStorePass123" "android" "tabtube123"; do
+              if keytool -list -keystore "$KS_PATH" -storepass "$candidate" >/tmp/kt_out.txt 2>&1; then
+                RESOLVED_STORE_PASS="$candidate"
+                break
+              fi
+            done
+          fi
+
+          if [ -z "$RESOLVED_STORE_PASS" ]; then
+            echo "::error::Could not open decoded release.jks. Keytool output:"
+            cat /tmp/kt_out.txt
+            echo "Hint: If you see 'Invalid keystore format', re-copy ONLY the Base64 output into KEYSTORE_BASE64. If you see 'password was incorrect', add your keystore password as the KEYSTORE_PASSWORD secret."
+            exit 1
+          fi
+
+          # Resolve key alias: use secret if provided, otherwise auto-detect the PrivateKeyEntry alias inside the keystore
+          if [ -n "$SECRET_KEY_ALIAS" ]; then
+            RESOLVED_ALIAS="$SECRET_KEY_ALIAS"
+          else
+            DETECTED_ALIAS=$(awk -F',' '/PrivateKeyEntry/ {print $1; exit}' /tmp/kt_out.txt | xargs)
+            RESOLVED_ALIAS="${DETECTED_ALIAS:-tabtube}"
+          fi
+          echo "Using keystore alias: $RESOLVED_ALIAS"
+
+          # Resolve key password
+          if [ -n "$SECRET_KEY_PASS" ]; then
+            RESOLVED_KEY_PASS="$SECRET_KEY_PASS"
+          elif [ "$RESOLVED_STORE_PASS" = "ChangeMeStorePass123" ]; then
+            RESOLVED_KEY_PASS="ChangeMeKeyPass123"
+          else
+            RESOLVED_KEY_PASS="$RESOLVED_STORE_PASS"
+          fi
+
+          # Export resolved signing values to subsequent steps (masked in logs)
+          echo "::add-mask::$RESOLVED_STORE_PASS"
+          echo "::add-mask::$RESOLVED_KEY_PASS"
+          {
+            echo "RESOLVED_KEYSTORE_PASSWORD=$RESOLVED_STORE_PASS"
+            echo "RESOLVED_KEY_ALIAS=$RESOLVED_ALIAS"
+            echo "RESOLVED_KEY_PASSWORD=$RESOLVED_KEY_PASS"
+          } >> "$GITHUB_ENV"
 
       - name: Accept Android SDK Licenses
         run: |
@@ -61,9 +109,9 @@ jobs:
         working-directory: android-app
         env:
           KEYSTORE_FILE: ${{ github.workspace }}/android-app/app/release.jks
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || 'ChangeMeStorePass123' }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'tabtube' }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.KEYSTORE_PASSWORD || 'ChangeMeKeyPass123' }}
+          KEYSTORE_PASSWORD: ${{ env.RESOLVED_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ env.RESOLVED_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ env.RESOLVED_KEY_PASSWORD }}
         run: |
           gradle assembleRelease \
             -PappVersionCode=${{ github.run_number }} \
