@@ -26,8 +26,8 @@ import java.util.Map;
  */
 public final class UpdateManager {
 
-    public static final String GITHUB_OWNER = "YOUR_GITHUB_USERNAME";
-    public static final String GITHUB_REPO = "YOUR_REPO_NAME";
+    public static final String GITHUB_OWNER = "MrFay0";
+    public static final String GITHUB_REPO = "YT-Legacy";
 
     private static final String APK_FILE_NAME = "TabTubeUpdate.apk";
     private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
