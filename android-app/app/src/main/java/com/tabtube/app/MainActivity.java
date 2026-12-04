@@ -7,10 +7,13 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.Editable;
 import android.text.InputType;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -20,6 +23,7 @@ import android.widget.AbsListView;
 import android.widget.AdapterView;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.GridView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ProgressBar;
@@ -38,9 +42,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Crimson Cinema dark YouTube & Shorts interface tuned for Android 4.1.2 (API 16)
- * and 1 GB RAM tablets. Matches the modern Preview layout with auto-loaded Trending feed,
- * scrollable category/topic chips, full-width 16:9 cards, infinite scrolling, and bottom tabs.
+ * Authentic YouTube Dark interface tuned for Android 4.1.2 (API 16) through Android 15.
+ * Features edge-to-edge 16:9 video feed, 2-column vertical 9:16 Shorts grid,
+ * white-active category chips, infinite scroll, pure WebView playback, and 1-click APK auto-update.
  */
 public final class MainActivity extends Activity {
 
@@ -49,13 +53,13 @@ public final class MainActivity extends Activity {
     public static final String DEFAULT_BACKEND_URL = "https://yt-legacy.onrender.com";
 
     private static final String[] VIDEO_CATEGORY_LABELS = {
-            "Trending", "Music", "Tech", "Gaming", "Nature 4K", "Science"
+            "All", "Music", "Gaming", "Tech", "Nature 4K", "Science"
     };
     private static final String[] VIDEO_CATEGORY_QUERIES = {
             "trending videos 2026",
             "official music videos",
-            "android tech review",
             "gaming highlights",
+            "android tech review",
             "4k nature documentary",
             "space science explained"
     };
@@ -65,7 +69,9 @@ public final class MainActivity extends Activity {
 
     private EditText searchInput;
     private Button searchButton;
-    private Button settingsButton;
+    private View clearSearchButton;
+    private View searchToggleButton;
+    private View settingsButton;
     private Button retryButton;
     private LinearLayout searchBarContainer;
     private LinearLayout chipsContainer;
@@ -73,21 +79,26 @@ public final class MainActivity extends Activity {
     private ProgressBar loadingProgress;
     private TextView statusText;
     private ListView resultsListView;
+    private GridView shortsGridView;
     private Button loadMoreButton;
 
     private View tabVideos;
     private View tabShorts;
+    private TextView tabVideosIcon;
+    private TextView tabShortsIcon;
     private TextView tabVideosText;
     private TextView tabShortsText;
 
     private SharedPreferences prefs;
     private ThumbnailLoader thumbnailLoader;
     private VideoAdapter videoAdapter;
+    private VideoAdapter shortsAdapter;
     private ExecutorService searchExecutor;
     private Handler mainHandler;
 
     private boolean isShortsTab = false;
-    private String activeVideoCategory = "Trending";
+    private boolean searchBarExpanded = true;
+    private String activeVideoCategory = "All";
     private String activeShortsTopic = "For You";
     private String activeQuery = "trending videos 2026";
     private int currentPage = 0;
@@ -104,11 +115,14 @@ public final class MainActivity extends Activity {
         mainHandler = new Handler(Looper.getMainLooper());
         searchExecutor = Executors.newSingleThreadExecutor();
         thumbnailLoader = new ThumbnailLoader();
-        videoAdapter = new VideoAdapter(this, thumbnailLoader);
+        videoAdapter = new VideoAdapter(this, thumbnailLoader, false);
+        shortsAdapter = new VideoAdapter(this, thumbnailLoader, true);
 
         searchInput = (EditText) findViewById(R.id.et_search);
         searchButton = (Button) findViewById(R.id.btn_search);
-        settingsButton = (Button) findViewById(R.id.btn_settings);
+        clearSearchButton = findViewById(R.id.btn_clear_search);
+        searchToggleButton = findViewById(R.id.btn_search_toggle);
+        settingsButton = findViewById(R.id.btn_settings);
         retryButton = (Button) findViewById(R.id.btn_retry);
         searchBarContainer = (LinearLayout) findViewById(R.id.ll_search_bar);
         chipsContainer = (LinearLayout) findViewById(R.id.ll_chips);
@@ -116,22 +130,63 @@ public final class MainActivity extends Activity {
         loadingProgress = (ProgressBar) findViewById(R.id.progress_loading);
         statusText = (TextView) findViewById(R.id.tv_status);
         resultsListView = (ListView) findViewById(R.id.lv_results);
+        shortsGridView = (GridView) findViewById(R.id.gv_shorts);
 
         tabVideos = findViewById(R.id.tab_videos);
         tabShorts = findViewById(R.id.tab_shorts);
+        tabVideosIcon = (TextView) findViewById(R.id.tv_tab_videos_icon);
+        tabShortsIcon = (TextView) findViewById(R.id.tv_tab_shorts_icon);
         tabVideosText = (TextView) findViewById(R.id.tv_tab_videos);
         tabShortsText = (TextView) findViewById(R.id.tv_tab_shorts);
 
         TextView versionText = (TextView) findViewById(R.id.tv_version);
-        versionText.setText(getString(R.string.subtitle_live) + " \u00B7 v" + BuildConfig.VERSION_NAME);
+        versionText.setText("v" + BuildConfig.VERSION_NAME);
 
         setupLoadMoreFooter();
         resultsListView.setAdapter(videoAdapter);
+        shortsGridView.setAdapter(shortsAdapter);
 
         searchButton.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 triggerSearch();
+            }
+        });
+
+        clearSearchButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                searchInput.setText("");
+                searchInput.requestFocus();
+            }
+        });
+
+        searchInput.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                clearSearchButton.setVisibility(s != null && s.length() > 0 ? View.VISIBLE : View.GONE);
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+            }
+        });
+
+        searchToggleButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                searchBarExpanded = !searchBarExpanded;
+                searchBarContainer.setVisibility(searchBarExpanded ? View.VISIBLE : View.GONE);
+                if (searchBarExpanded) {
+                    searchInput.requestFocus();
+                    showKeyboard();
+                } else {
+                    hideKeyboard();
+                }
             }
         });
 
@@ -154,6 +209,8 @@ public final class MainActivity extends Activity {
             public void onClick(View v) {
                 if (isShortsTab) {
                     switchTab(false);
+                } else {
+                    resultsListView.smoothScrollToPosition(0);
                 }
             }
         });
@@ -163,6 +220,8 @@ public final class MainActivity extends Activity {
             public void onClick(View v) {
                 if (!isShortsTab) {
                     switchTab(true);
+                } else {
+                    shortsGridView.smoothScrollToPosition(0);
                 }
             }
         });
@@ -187,42 +246,70 @@ public final class MainActivity extends Activity {
                 if (position < 0 || position >= videoAdapter.getCount()) {
                     return;
                 }
-                VideoItem item = videoAdapter.getItem(position);
-                if (item == null) {
-                    return;
-                }
-                Intent intent = new Intent(MainActivity.this, PlayerActivity.class);
-                intent.putExtra(PlayerActivity.EXTRA_VIDEO_ID, item.id);
-                intent.putExtra(PlayerActivity.EXTRA_VIDEO_TITLE, item.title);
-                intent.putExtra(PlayerActivity.EXTRA_BACKEND_URL, getBackendUrl());
-                intent.putExtra(PlayerActivity.EXTRA_IS_SHORT, isShortsTab);
-                startActivity(intent);
+                openVideoPlayer(videoAdapter.getItem(position), false);
             }
         });
 
-        resultsListView.setOnScrollListener(new AbsListView.OnScrollListener() {
+        shortsGridView.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            @Override
+            public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
+                if (position < 0 || position >= shortsAdapter.getCount()) {
+                    return;
+                }
+                openVideoPlayer(shortsAdapter.getItem(position), true);
+            }
+        });
+
+        AbsListView.OnScrollListener infiniteScrollListener = new AbsListView.OnScrollListener() {
             @Override
             public void onScrollStateChanged(AbsListView view, int scrollState) {
             }
 
             @Override
             public void onScroll(AbsListView view, int firstVisibleItem, int visibleItemCount, int totalItemCount) {
-                if (!isLoadingFeed && !isLoadingMore && videoAdapter.getCount() >= 8) {
+                VideoAdapter activeAdapter = isShortsTab ? shortsAdapter : videoAdapter;
+                if (!isLoadingFeed && !isLoadingMore && activeAdapter.getCount() >= 8) {
                     if (firstVisibleItem + visibleItemCount >= totalItemCount - 2) {
                         loadNextPage();
                     }
                 }
             }
-        });
+        };
+        resultsListView.setOnScrollListener(infiniteScrollListener);
+        shortsGridView.setOnScrollListener(infiniteScrollListener);
 
         updateBottomNavUi();
         rebuildChips();
 
-        // Auto-load Trending feed immediately on startup just like Preview.
+        // Auto-load YouTube Home feed immediately on startup
         reloadCurrentFeed();
 
-        // Check GitHub Releases in the background on app startup.
+        // Check GitHub Releases in the background on app startup
         UpdateManager.checkForUpdates(this);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        UpdateManager.onRequestPermissionsResult(this, requestCode, permissions, grantResults);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        UpdateManager.onActivityResult(this, requestCode, resultCode);
+    }
+
+    private void openVideoPlayer(VideoItem item, boolean isShort) {
+        if (item == null) {
+            return;
+        }
+        Intent intent = new Intent(MainActivity.this, PlayerActivity.class);
+        intent.putExtra(PlayerActivity.EXTRA_VIDEO_ID, item.id);
+        intent.putExtra(PlayerActivity.EXTRA_VIDEO_TITLE, item.title);
+        intent.putExtra(PlayerActivity.EXTRA_BACKEND_URL, getBackendUrl());
+        intent.putExtra(PlayerActivity.EXTRA_IS_SHORT, isShort);
+        startActivity(intent);
     }
 
     private void setupLoadMoreFooter() {
@@ -234,8 +321,8 @@ public final class MainActivity extends Activity {
 
         loadMoreButton = new Button(this);
         loadMoreButton.setText(R.string.action_load_more);
-        loadMoreButton.setTextColor(Color.parseColor("#F5F5F7"));
-        loadMoreButton.setTextSize(14f);
+        loadMoreButton.setTextColor(Color.parseColor("#F1F1F1"));
+        loadMoreButton.setTextSize(13f);
         loadMoreButton.setBackgroundResource(R.drawable.bg_button_secondary);
         loadMoreButton.setPadding(dpToPx(20), dpToPx(10), dpToPx(20), dpToPx(10));
         loadMoreButton.setVisibility(View.GONE);
@@ -252,25 +339,33 @@ public final class MainActivity extends Activity {
 
     private void switchTab(boolean shorts) {
         isShortsTab = shorts;
-        searchBarContainer.setVisibility(shorts ? View.GONE : View.VISIBLE);
+        searchBarExpanded = !shorts;
+        searchBarContainer.setVisibility(searchBarExpanded ? View.VISIBLE : View.GONE);
+        resultsListView.setVisibility(shorts ? View.GONE : View.VISIBLE);
+        shortsGridView.setVisibility(shorts ? View.VISIBLE : View.GONE);
         updateBottomNavUi();
         rebuildChips();
         reloadCurrentFeed();
     }
 
     private void updateBottomNavUi() {
-        int activeColor = Color.parseColor("#E53935");
-        int inactiveColor = Color.parseColor("#9E9EAE");
+        int activeWhite = Color.parseColor("#FFFFFF");
+        int activeRed = Color.parseColor("#FF0000");
+        int inactiveGray = Color.parseColor("#909090");
         if (isShortsTab) {
-            tabVideos.setBackgroundColor(Color.TRANSPARENT);
-            tabVideosText.setTextColor(inactiveColor);
-            tabShorts.setBackgroundResource(R.drawable.bg_nav_pill_active);
-            tabShortsText.setTextColor(activeColor);
+            tabVideosIcon.setTextColor(inactiveGray);
+            tabVideosText.setTextColor(inactiveGray);
+            tabVideosText.setTypeface(null, Typeface.NORMAL);
+            tabShortsIcon.setTextColor(activeRed);
+            tabShortsText.setTextColor(activeWhite);
+            tabShortsText.setTypeface(null, Typeface.BOLD);
         } else {
-            tabVideos.setBackgroundResource(R.drawable.bg_nav_pill_active);
-            tabVideosText.setTextColor(activeColor);
-            tabShorts.setBackgroundColor(Color.TRANSPARENT);
-            tabShortsText.setTextColor(inactiveColor);
+            tabVideosIcon.setTextColor(activeWhite);
+            tabVideosText.setTextColor(activeWhite);
+            tabVideosText.setTypeface(null, Typeface.BOLD);
+            tabShortsIcon.setTextColor(inactiveGray);
+            tabShortsText.setTextColor(inactiveGray);
+            tabShortsText.setTypeface(null, Typeface.NORMAL);
         }
     }
 
@@ -288,9 +383,10 @@ public final class MainActivity extends Activity {
             chip.setText(label);
             chip.setTextSize(13f);
             chip.setGravity(Gravity.CENTER);
-            chip.setPadding(dpToPx(14), dpToPx(8), dpToPx(14), dpToPx(8));
+            chip.setPadding(dpToPx(13), dpToPx(7), dpToPx(13), dpToPx(7));
             chip.setBackgroundResource(selected ? R.drawable.bg_chip_selected : R.drawable.bg_chip_unselected);
-            chip.setTextColor(selected ? Color.WHITE : Color.parseColor("#C6C6D4"));
+            chip.setTextColor(selected ? Color.parseColor("#0F0F0F") : Color.parseColor("#F1F1F1"));
+            chip.setTypeface(null, selected ? Typeface.BOLD : Typeface.NORMAL);
 
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -351,6 +447,8 @@ public final class MainActivity extends Activity {
             return;
         }
         isShortsTab = false;
+        resultsListView.setVisibility(View.VISIBLE);
+        shortsGridView.setVisibility(View.GONE);
         activeVideoCategory = "";
         activeQuery = query;
         updateBottomNavUi();
@@ -373,7 +471,7 @@ public final class MainActivity extends Activity {
                 ? getString(R.string.status_loading_shorts)
                 : getString(R.string.status_searching);
         setStatusState(true, msg, false);
-        fetchFeedPage(backendUrl, 0, false);
+        fetchFeedPage(backendUrl, 0, false, isShortsTab);
     }
 
     private void loadNextPage() {
@@ -385,13 +483,15 @@ public final class MainActivity extends Activity {
             return;
         }
         isLoadingMore = true;
-        loadMoreButton.setEnabled(false);
-        loadMoreButton.setText("Loading more...");
-        fetchFeedPage(backendUrl, currentPage + 1, true);
+        if (!isShortsTab) {
+            loadMoreButton.setEnabled(false);
+            loadMoreButton.setText("Loading more...");
+        }
+        fetchFeedPage(backendUrl, currentPage + 1, true, isShortsTab);
     }
 
-    private String buildEndpointUrl(String backendUrl, int page) {
-        if (isShortsTab) {
+    private String buildEndpointUrl(String backendUrl, int page, boolean shorts) {
+        if (shorts) {
             return backendUrl + "/shorts?topic=" + encodeQuery(activeShortsTopic) + "&page=" + page;
         }
         return backendUrl + "/search?q=" + encodeQuery(activeQuery) + "&page=" + page;
@@ -405,9 +505,9 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void fetchFeedPage(final String backendUrl, final int page, final boolean append) {
+    private void fetchFeedPage(final String backendUrl, final int page, final boolean append, final boolean forShorts) {
         final int requestId = ++activeRequestId;
-        final String requestUrl = buildEndpointUrl(backendUrl, page);
+        final String requestUrl = buildEndpointUrl(backendUrl, page, forShorts);
 
         searchExecutor.execute(new Runnable() {
             @Override
@@ -447,22 +547,29 @@ public final class MainActivity extends Activity {
                             isLoadingMore = false;
                             currentPage = page;
 
+                            VideoAdapter targetAdapter = forShorts ? shortsAdapter : videoAdapter;
                             if (append) {
-                                videoAdapter.appendItems(parsed, backendUrl);
-                                loadMoreButton.setEnabled(true);
-                                loadMoreButton.setText(R.string.action_load_more);
-                                loadMoreButton.setVisibility(View.VISIBLE);
+                                targetAdapter.appendItems(parsed, backendUrl);
+                                if (!forShorts) {
+                                    loadMoreButton.setEnabled(true);
+                                    loadMoreButton.setText(R.string.action_load_more);
+                                    loadMoreButton.setVisibility(View.VISIBLE);
+                                }
                             } else {
-                                videoAdapter.setItems(parsed, backendUrl);
+                                targetAdapter.setItems(parsed, backendUrl);
                                 if (parsed.isEmpty()) {
                                     setStatusState(false, getString(R.string.status_no_results), true);
                                     loadMoreButton.setVisibility(View.GONE);
                                 } else {
                                     setStatusState(false, null, false);
-                                    resultsListView.setSelection(0);
-                                    loadMoreButton.setEnabled(true);
-                                    loadMoreButton.setText(R.string.action_load_more);
-                                    loadMoreButton.setVisibility(View.VISIBLE);
+                                    if (forShorts) {
+                                        shortsGridView.setSelection(0);
+                                    } else {
+                                        resultsListView.setSelection(0);
+                                        loadMoreButton.setEnabled(true);
+                                        loadMoreButton.setText(R.string.action_load_more);
+                                        loadMoreButton.setVisibility(View.VISIBLE);
+                                    }
                                 }
                             }
                         }
@@ -477,8 +584,10 @@ public final class MainActivity extends Activity {
                             isLoadingFeed = false;
                             isLoadingMore = false;
                             if (append) {
-                                loadMoreButton.setEnabled(true);
-                                loadMoreButton.setText(R.string.action_load_more);
+                                if (!forShorts) {
+                                    loadMoreButton.setEnabled(true);
+                                    loadMoreButton.setText(R.string.action_load_more);
+                                }
                                 Toast.makeText(MainActivity.this, "Could not load more: " + e.getMessage(), Toast.LENGTH_SHORT).show();
                             } else {
                                 setStatusState(false, "Load failed: " + e.getMessage(), true);
@@ -536,6 +645,13 @@ public final class MainActivity extends Activity {
         });
         builder.setNegativeButton(R.string.action_cancel, null);
         builder.show();
+    }
+
+    private void showKeyboard() {
+        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null && searchInput != null) {
+            imm.showSoftInput(searchInput, InputMethodManager.SHOW_IMPLICIT);
+        }
     }
 
     private void hideKeyboard() {

@@ -1,75 +1,51 @@
 package com.example.ui
 
-import android.media.MediaPlayer
-import android.net.Uri
+import android.annotation.SuppressLint
+import android.graphics.Color as AndroidColor
 import android.view.ViewGroup
-import android.widget.MediaController
-import android.widget.VideoView
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Login
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.ResolvedStream
 import com.example.data.VideoItem
-import com.example.ui.theme.DurationScrim
 import java.net.URLEncoder
 
+@SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun PlayerScreen(
     video: VideoItem,
@@ -85,45 +61,35 @@ fun PlayerScreen(
     onOpenSettings: () -> Unit,
     onClose: () -> Unit,
 ) {
-    BackHandler { onClose() }
+    var pageTitle by remember(video.id) { mutableStateOf(video.title) }
+    var loadProgress by remember(video.id) { mutableIntStateOf(10) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
-    var retryNonce by remember(video.id) { mutableIntStateOf(0) }
-    var isResolvingNative by remember(video.id, isUsingCustomBackend, authGeneration, retryNonce) {
-        mutableStateOf(!isUsingCustomBackend)
-    }
-    var resolvedStream by remember(video.id, isUsingCustomBackend, authGeneration, retryNonce) {
-        mutableStateOf<ResolvedStream?>(null)
-    }
-    var streamPlaybackFailed by remember(video.id, isUsingCustomBackend, authGeneration, retryNonce) {
-        mutableStateOf(false)
-    }
-
-    LaunchedEffect(video.id, isUsingCustomBackend, authGeneration, retryNonce) {
-        if (!isUsingCustomBackend) {
-            isResolvingNative = true
-            streamPlaybackFailed = false
-            resolvedStream = onResolveStream(video.id)
-            isResolvingNative = false
+    val watchUrl = remember(video.id, video.duration) {
+        val encoded = URLEncoder.encode(video.id, "UTF-8")
+        if (video.duration.equals("SHORTS", ignoreCase = true)) {
+            "https://m.youtube.com/shorts/$encoded"
+        } else {
+            "https://m.youtube.com/watch?v=$encoded"
         }
     }
 
-    val activeModeLabel = when {
-        isUsingCustomBackend -> stringResource(R.string.mode_proxy)
-        isResolvingNative -> "Connecting stream..."
-        !streamPlaybackFailed && resolvedStream != null -> resolvedStream!!.label
-        else -> "Verification needed"
-    }
-
-    val listState = rememberLazyListState()
-    val shouldLoadMore by remember(upNext.size) {
-        derivedStateOf {
-            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            val total = listState.layoutInfo.totalItemsCount
-            total > 2 && lastVisible >= total - 4
+    BackHandler {
+        val wv = webViewRef
+        if (wv != null && wv.canGoBack()) {
+            wv.goBack()
+        } else {
+            onClose()
         }
     }
-    LaunchedEffect(shouldLoadMore) {
-        if (shouldLoadMore) onLoadMoreUpNext()
+
+    DisposableEffect(Unit) {
+        onDispose {
+            webViewRef?.apply {
+                loadUrl("about:blank")
+                destroy()
+            }
+        }
     }
 
     Column(
@@ -133,12 +99,12 @@ fun PlayerScreen(
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
-        // Top Player Bar
+        // Slim YouTube-Dark Top Bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surface)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .background(MaterialTheme.colorScheme.background)
+                .padding(horizontal = 4.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(
@@ -148,388 +114,107 @@ fun PlayerScreen(
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = stringResource(R.string.cd_back),
-                    tint = MaterialTheme.colorScheme.onSurface,
+                    tint = MaterialTheme.colorScheme.onBackground,
                 )
             }
             Text(
-                text = video.title,
+                text = pageTitle,
                 style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .weight(1f)
                     .padding(horizontal = 4.dp),
             )
-        }
-
-        // 16:9 Cinema Video Viewport
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 9f)
-                .background(Color.Black),
-            contentAlignment = Alignment.Center,
-        ) {
-            when {
-                isUsingCustomBackend -> {
-                    key(video.id, backendUrl, retryNonce) {
-                        NativeVideoViewPlayer(
-                            streamUrl = "${backendUrl.trimEnd('/')}/stream?id=${URLEncoder.encode(video.id, "UTF-8")}",
-                            headers = emptyMap(),
-                            onPlaybackFailed = { streamPlaybackFailed = true },
-                        )
-                    }
-                }
-
-                isResolvingNative -> {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        CircularProgressIndicator(
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(36.dp),
-                        )
-                        Text(
-                            text = "Bypassing bot check & resolving stream...",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.8f),
-                        )
-                    }
-                }
-
-                !streamPlaybackFailed && resolvedStream != null -> {
-                    val stream = resolvedStream!!
-                    key(video.id, stream.url, retryNonce) {
-                        NativeVideoViewPlayer(
-                            streamUrl = stream.url,
-                            headers = stream.headers,
-                            onPlaybackFailed = { streamPlaybackFailed = true },
-                        )
-                    }
-                }
-
-                else -> {
-                    BotRecoveryViewport(
-                        onSignIn = onOpenSignIn,
-                        onRetry = { retryNonce += 1 },
-                        onOpenSettings = onOpenSettings,
-                    )
-                }
-            }
-        }
-
-        // Video Metadata + Infinite Up Next Queue
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item(key = "metadata_${video.id}") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = video.title,
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onBackground,
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            shape = RoundedCornerShape(6.dp),
-                        ) {
-                            Text(
-                                text = activeModeLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            )
-                        }
-                        Text(
-                            text = buildString {
-                                append(video.channel)
-                                if (video.views.isNotBlank()) {
-                                    append(" • ")
-                                    append(video.views)
-                                }
-                                if (video.duration.isNotBlank()) {
-                                    append(" • ")
-                                    append(video.duration)
-                                }
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = stringResource(R.string.player_up_next),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-
-            items(
-                items = upNext.filter { it.id != video.id },
-                key = { it.id },
-            ) { nextVideo ->
-                CompactQueueRow(
-                    video = nextVideo,
-                    onClick = { onSelectVideo(nextVideo) },
-                )
-            }
-
-            if (isLoadingMoreUpNext) {
-                item(key = "upnext_loading") {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 12.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator(
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(24.dp),
-                            strokeWidth = 2.5.dp,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun BotRecoveryViewport(
-    onSignIn: () -> Unit,
-    onRetry: () -> Unit,
-    onOpenSettings: () -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFF141116))
-            .padding(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Icon(
-            imageVector = Icons.Filled.Shield,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(28.dp),
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = "Cloud emulator IP blocked by YouTube",
-            style = MaterialTheme.typography.titleSmall,
-            color = Color.White,
-            textAlign = TextAlign.Center,
-        )
-        Text(
-            text = "Sign in once to unlock playback in preview, or connect your backend.",
-            style = MaterialTheme.typography.labelSmall,
-            color = Color.White.copy(alpha = 0.72f),
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 2.dp, bottom = 10.dp),
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                onClick = onSignIn,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                modifier = Modifier.testTag("player_signin_button"),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Login,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Sign In", style = MaterialTheme.typography.labelMedium)
-            }
-            OutlinedButton(
-                onClick = onRetry,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                modifier = Modifier.testTag("player_retry_stream_button"),
+            IconButton(
+                onClick = { webViewRef?.reload() },
+                modifier = Modifier.testTag("player_reload_button"),
             ) {
                 Icon(
                     imageVector = Icons.Filled.Refresh,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
+                    contentDescription = stringResource(R.string.action_retry),
+                    tint = MaterialTheme.colorScheme.onBackground,
                 )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Retry", style = MaterialTheme.typography.labelMedium)
-            }
-            OutlinedButton(
-                onClick = onOpenSettings,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                modifier = Modifier.testTag("player_server_button"),
-            ) {
-                Text("Server", style = MaterialTheme.typography.labelMedium)
             }
         }
-    }
-}
 
-@Composable
-private fun NativeVideoViewPlayer(
-    streamUrl: String,
-    headers: Map<String, String>,
-    onPlaybackFailed: (() -> Unit)?,
-) {
-    var isBuffering by remember { mutableStateOf(true) }
-    var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
-
-    LaunchedEffect(streamUrl, isBuffering) {
-        if (isBuffering) {
-            kotlinx.coroutines.delay(22_000L)
-            if (isBuffering) {
-                isBuffering = false
-                onPlaybackFailed?.invoke()
-            }
+        if (loadProgress in 1..99) {
+            LinearProgressIndicator(
+                progress = { loadProgress / 100f },
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.5.dp),
+            )
         }
-    }
 
-    DisposableEffect(Unit) {
-        onDispose {
-            videoViewRef?.stopPlayback()
-        }
-    }
-
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        // Pure YouTube Mobile WebView Player (Portrait-First)
         AndroidView(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
             factory = { context ->
-                VideoView(context).apply {
+                WebView(context).apply {
                     layoutParams = ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT,
                     )
-                    val controller = MediaController(context)
-                    controller.setAnchorView(this)
-                    setMediaController(controller)
-                    setOnPreparedListener { mp ->
-                        isBuffering = false
-                        mp.setOnInfoListener { _, what, _ ->
-                            when (what) {
-                                MediaPlayer.MEDIA_INFO_BUFFERING_START -> {
-                                    isBuffering = true
-                                    true
-                                }
+                    setBackgroundColor(AndroidColor.BLACK)
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.loadWithOverviewMode = true
+                    settings.useWideViewPort = true
+                    settings.mediaPlaybackRequiresUserGesture = false
+                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                    settings.userAgentString =
+                        "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
 
-                                MediaPlayer.MEDIA_INFO_BUFFERING_END -> {
-                                    isBuffering = false
-                                    true
-                                }
+                    val wv = this
+                    CookieManager.getInstance().apply {
+                        setAcceptCookie(true)
+                        setAcceptThirdPartyCookies(wv, true)
+                        val existing = getCookie("https://m.youtube.com")
+                        if (existing == null || !existing.contains("PREF=")) {
+                            setCookie("https://m.youtube.com", "PREF=f6=40000&hl=en; domain=.youtube.com; path=/")
+                        }
+                    }
 
-                                else -> false
+                    webChromeClient = object : WebChromeClient() {
+                        override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                            loadProgress = newProgress
+                        }
+
+                        override fun onReceivedTitle(view: WebView?, title: String?) {
+                            val clean = title?.replace(" - YouTube", "")?.trim().orEmpty()
+                            if (clean.isNotEmpty() && !clean.equals("YouTube", ignoreCase = true)) {
+                                pageTitle = clean
                             }
                         }
-                        start()
                     }
-                    setOnErrorListener { _, _, _ ->
-                        isBuffering = false
-                        onPlaybackFailed?.invoke()
-                        true
+
+                    webViewClient = object : WebViewClient() {
+                        @Deprecated("Deprecated in Java")
+                        override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
+                            val lower = url?.lowercase().orEmpty()
+                            if (lower.startsWith("intent://") || lower.startsWith("vnd.youtube:") || lower.startsWith("youtube://")) {
+                                return true
+                            }
+                            return !(lower.startsWith("http://") || lower.startsWith("https://"))
+                        }
                     }
-                    if (headers.isNotEmpty()) {
-                        setVideoURI(Uri.parse(streamUrl), headers)
-                    } else {
-                        setVideoURI(Uri.parse(streamUrl))
-                    }
-                    requestFocus()
-                    videoViewRef = this
+
+                    loadUrl(watchUrl)
+                    webViewRef = this
                 }
             },
-        )
-
-        if (isBuffering) {
-            CircularProgressIndicator(
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(40.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun CompactQueueRow(
-    video: VideoItem,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surface)
-            .clickable(onClick = onClick)
-            .padding(8.dp)
-            .testTag("queue_item_${video.id}"),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier
-                .width(128.dp)
-                .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(8.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant),
-        ) {
-            AsyncImage(
-                model = video.thumbnailUrl,
-                contentDescription = stringResource(R.string.cd_thumbnail),
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-            if (video.duration.isNotBlank()) {
-                Text(
-                    text = video.duration,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(4.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(DurationScrim)
-                        .padding(horizontal = 5.dp, vertical = 1.dp),
-                )
-            }
-        }
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = video.title,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = video.channel,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Icon(
-            imageVector = Icons.Filled.PlayArrow,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier
-                .padding(start = 4.dp)
-                .size(20.dp),
+            update = { view ->
+                if (view.tag != watchUrl) {
+                    view.tag = watchUrl
+                    view.loadUrl(watchUrl)
+                }
+            },
         )
     }
 }

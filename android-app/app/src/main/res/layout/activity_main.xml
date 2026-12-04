@@ -5,81 +5,73 @@
     android:background="@color/bg_primary"
     android:orientation="vertical">
 
-    <!-- Top Brand Header matching Preview -->
+    <!-- Authentic YouTube Dark Top App Bar -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="52dp"
         android:background="@color/bg_surface"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingLeft="14dp"
-        android:paddingTop="12dp"
-        android:paddingRight="14dp"
-        android:paddingBottom="8dp">
+        android:paddingRight="6dp">
 
+        <!-- YouTube-Style Red Play Icon -->
         <TextView
-            android:layout_width="38dp"
-            android:layout_height="38dp"
+            android:layout_width="32dp"
+            android:layout_height="22dp"
             android:background="@drawable/bg_brand_badge"
             android:gravity="center"
             android:text="&#9654;"
             android:textColor="#FFFFFF"
-            android:textSize="16sp"
+            android:textSize="11sp"
             android:textStyle="bold" />
 
-        <LinearLayout
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginLeft="8dp"
+            android:text="@string/app_name"
+            android:textColor="@color/text_primary"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tv_version"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginLeft="10dp"
+            android:layout_marginLeft="6dp"
             android:layout_weight="1"
-            android:orientation="vertical">
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/text_hint"
+            android:textSize="11sp" />
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/app_name"
-                android:textColor="@color/text_primary"
-                android:textSize="20sp"
-                android:textStyle="bold" />
-
-            <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <View
-                    android:layout_width="7dp"
-                    android:layout_height="7dp"
-                    android:background="@drawable/bg_live_dot" />
-
-                <TextView
-                    android:id="@+id/tv_version"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginLeft="6dp"
-                    android:text="@string/subtitle_live"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
-            </LinearLayout>
-        </LinearLayout>
-
-        <Button
-            android:id="@+id/btn_settings"
-            android:layout_width="wrap_content"
-            android:layout_height="38dp"
-            android:background="@drawable/bg_button_secondary"
-            android:minWidth="76dp"
-            android:paddingLeft="14dp"
-            android:paddingRight="14dp"
-            android:text="@string/action_settings"
+        <TextView
+            android:id="@+id/btn_search_toggle"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:background="@drawable/bg_icon_button"
+            android:clickable="true"
+            android:contentDescription="@string/cd_search_toggle"
+            android:gravity="center"
+            android:text="&#128269;"
             android:textColor="@color/text_primary"
-            android:textSize="13sp"
-            android:textStyle="bold" />
+            android:textSize="18sp" />
+
+        <TextView
+            android:id="@+id/btn_settings"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:background="@drawable/bg_icon_button"
+            android:clickable="true"
+            android:contentDescription="@string/action_settings"
+            android:gravity="center"
+            android:text="&#9881;"
+            android:textColor="@color/text_primary"
+            android:textSize="20sp" />
     </LinearLayout>
 
-    <!-- Search Input Bar -->
+    <!-- Sleek YouTube Pill Search Bar -->
     <LinearLayout
         android:id="@+id/ll_search_bar"
         android:layout_width="match_parent"
@@ -87,43 +79,65 @@
         android:background="@color/bg_surface"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingLeft="14dp"
-        android:paddingTop="4dp"
-        android:paddingRight="14dp"
+        android:paddingLeft="12dp"
+        android:paddingTop="2dp"
+        android:paddingRight="12dp"
         android:paddingBottom="10dp">
 
-        <EditText
-            android:id="@+id/et_search"
+        <LinearLayout
             android:layout_width="0dp"
-            android:layout_height="46dp"
+            android:layout_height="40dp"
             android:layout_weight="1"
             android:background="@drawable/bg_input"
-            android:hint="@string/hint_search"
-            android:imeOptions="actionSearch"
-            android:inputType="text"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
             android:paddingLeft="14dp"
-            android:paddingRight="14dp"
-            android:singleLine="true"
-            android:textColor="@color/text_primary"
-            android:textColorHint="@color/text_hint"
-            android:textSize="15sp" />
+            android:paddingRight="6dp">
+
+            <EditText
+                android:id="@+id/et_search"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:background="@android:color/transparent"
+                android:hint="@string/hint_search"
+                android:imeOptions="actionSearch"
+                android:inputType="text"
+                android:singleLine="true"
+                android:textColor="@color/text_primary"
+                android:textColorHint="@color/text_hint"
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/btn_clear_search"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:background="@drawable/bg_icon_button"
+                android:clickable="true"
+                android:contentDescription="@string/cd_clear_search"
+                android:gravity="center"
+                android:text="&#10005;"
+                android:textColor="@color/text_secondary"
+                android:textSize="14sp"
+                android:visibility="gone" />
+        </LinearLayout>
 
         <Button
             android:id="@+id/btn_search"
             android:layout_width="wrap_content"
-            android:layout_height="46dp"
+            android:layout_height="40dp"
             android:layout_marginLeft="8dp"
-            android:background="@drawable/bg_button_primary"
-            android:minWidth="86dp"
-            android:paddingLeft="18dp"
-            android:paddingRight="18dp"
+            android:background="@drawable/bg_button_secondary"
+            android:minWidth="70dp"
+            android:paddingLeft="14dp"
+            android:paddingRight="14dp"
             android:text="@string/action_search"
-            android:textColor="#FFFFFF"
-            android:textSize="14sp"
+            android:textColor="@color/text_primary"
+            android:textSize="13sp"
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- Scrollable Category / Topic Chips Row -->
+    <!-- YouTube Horizontal Category / Topic Chips Row -->
     <HorizontalScrollView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -136,11 +150,11 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
-            android:paddingLeft="14dp"
-            android:paddingRight="14dp" />
+            android:paddingLeft="12dp"
+            android:paddingRight="12dp" />
     </HorizontalScrollView>
 
-    <!-- Divider -->
+    <!-- Thin Subtle Divider -->
     <View
         android:layout_width="match_parent"
         android:layout_height="1dp"
@@ -174,7 +188,7 @@
             android:layout_weight="1"
             android:gravity="center"
             android:textColor="@color/text_secondary"
-            android:textSize="14sp" />
+            android:textSize="13sp" />
 
         <Button
             android:id="@+id/btn_retry"
@@ -191,21 +205,39 @@
             android:visibility="gone" />
     </LinearLayout>
 
-    <!-- Full-Width Card Video Feed -->
-    <ListView
-        android:id="@+id/lv_results"
+    <!-- Feed Content Container: Edge-to-Edge 16:9 Videos List OR 2-Column 9:16 Shorts Grid -->
+    <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1"
-        android:cacheColorHint="@color/bg_primary"
-        android:clipToPadding="false"
-        android:divider="@android:color/transparent"
-        android:dividerHeight="12dp"
-        android:paddingLeft="12dp"
-        android:paddingTop="12dp"
-        android:paddingRight="12dp"
-        android:paddingBottom="12dp"
-        android:scrollingCache="false" />
+        android:layout_weight="1">
+
+        <!-- Home / Videos Feed (True 16:9 Edge-to-Edge Cards like Official YouTube) -->
+        <ListView
+            android:id="@+id/lv_results"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:cacheColorHint="@color/bg_primary"
+            android:clipToPadding="false"
+            android:divider="@android:color/transparent"
+            android:dividerHeight="0dp"
+            android:paddingBottom="8dp"
+            android:scrollingCache="false" />
+
+        <!-- Shorts Feed (True 9:16 Vertical 2-Column Grid like Official YouTube Shorts) -->
+        <GridView
+            android:id="@+id/gv_shorts"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:cacheColorHint="@color/bg_primary"
+            android:clipToPadding="false"
+            android:horizontalSpacing="8dp"
+            android:numColumns="2"
+            android:padding="8dp"
+            android:scrollingCache="false"
+            android:stretchMode="columnWidth"
+            android:verticalSpacing="8dp"
+            android:visibility="gone" />
+    </FrameLayout>
 
     <!-- Bottom Navigation Divider -->
     <View
@@ -213,55 +245,69 @@
         android:layout_height="1dp"
         android:background="@color/divider_color" />
 
-    <!-- Bottom Navigation Bar: Videos | Shorts -->
+    <!-- Authentic YouTube Bottom Navigation Bar: Home | Shorts -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="58dp"
+        android:layout_height="56dp"
         android:background="@color/bg_surface"
         android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingLeft="16dp"
-        android:paddingRight="16dp">
+        android:orientation="horizontal">
 
         <LinearLayout
             android:id="@+id/tab_videos"
             android:layout_width="0dp"
-            android:layout_height="44dp"
-            android:layout_marginRight="8dp"
+            android:layout_height="match_parent"
             android:layout_weight="1"
-            android:background="@drawable/bg_nav_pill_active"
             android:clickable="true"
             android:gravity="center"
             android:orientation="vertical">
 
             <TextView
+                android:id="@+id/tv_tab_videos_icon"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="&#8962;"
+                android:textColor="@color/text_primary"
+                android:textSize="20sp"
+                android:textStyle="bold" />
+
+            <TextView
                 android:id="@+id/tv_tab_videos"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="@string/action_videos"
-                android:textColor="@color/accent_red"
-                android:textSize="14sp"
+                android:layout_marginTop="1dp"
+                android:text="@string/action_home"
+                android:textColor="@color/text_primary"
+                android:textSize="11sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
         <LinearLayout
             android:id="@+id/tab_shorts"
             android:layout_width="0dp"
-            android:layout_height="44dp"
-            android:layout_marginLeft="8dp"
+            android:layout_height="match_parent"
             android:layout_weight="1"
             android:clickable="true"
             android:gravity="center"
             android:orientation="vertical">
 
             <TextView
+                android:id="@+id/tv_tab_shorts_icon"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="&#9889;"
+                android:textColor="@color/text_secondary"
+                android:textSize="18sp"
+                android:textStyle="bold" />
+
+            <TextView
                 android:id="@+id/tv_tab_shorts"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:layout_marginTop="1dp"
                 android:text="@string/action_shorts"
                 android:textColor="@color/text_secondary"
-                android:textSize="14sp"
-                android:textStyle="bold" />
+                android:textSize="11sp" />
         </LinearLayout>
     </LinearLayout>
 

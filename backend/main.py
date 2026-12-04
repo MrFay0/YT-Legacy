@@ -226,6 +226,37 @@ def _collect_video_renderers(
             _collect_video_renderers(item, out, seen, max_items)
 
 
+def _extract_vertical_thumb(obj: Any, vid: str) -> str:
+    if isinstance(obj, dict):
+        # shortsLockupViewModel -> thumbnailViewModel -> thumbnailViewModel -> image -> sources
+        # reelItemRenderer -> thumbnail -> thumbnails
+        candidates: List[str] = []
+        thumb = obj.get("thumbnail")
+        if isinstance(thumb, dict):
+            for key in ("thumbnails", "sources"):
+                arr = thumb.get(key)
+                if isinstance(arr, list):
+                    for entry in arr:
+                        if isinstance(entry, dict) and isinstance(entry.get("url"), str):
+                            candidates.append(entry["url"])
+        tvm = obj.get("thumbnailViewModel")
+        if isinstance(tvm, dict):
+            inner = tvm.get("thumbnailViewModel") if isinstance(tvm.get("thumbnailViewModel"), dict) else tvm
+            img = inner.get("image") if isinstance(inner, dict) else None
+            sources = img.get("sources") if isinstance(img, dict) else None
+            if isinstance(sources, list):
+                for entry in sources:
+                    if isinstance(entry, dict) and isinstance(entry.get("url"), str):
+                        candidates.append(entry["url"])
+        for u in reversed(candidates):
+            clean = u.strip()
+            if clean.startswith("//"):
+                clean = "https:" + clean
+            if clean.startswith("https://") and ("ytimg.com" in clean or "ggpht.com" in clean):
+                return clean
+    return f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
+
+
 def _collect_shorts_renderers(
     node: Any,
     out: List[Dict[str, str]],
@@ -247,7 +278,7 @@ def _collect_shorts_renderers(
                         "title": title,
                         "channel": "YouTube Shorts",
                         "duration": "SHORTS",
-                        "thumbnail": f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
+                        "thumbnail": _extract_vertical_thumb(reel, vid),
                     }
                 )
             return
@@ -273,7 +304,7 @@ def _collect_shorts_renderers(
                         "title": title,
                         "channel": "YouTube Shorts",
                         "duration": "SHORTS",
-                        "thumbnail": f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
+                        "thumbnail": _extract_vertical_thumb(lockup, vid),
                     }
                 )
             return

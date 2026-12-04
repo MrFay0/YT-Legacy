@@ -1,6 +1,8 @@
 package com.tabtube.app;
 
 import android.content.Context;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -17,15 +19,28 @@ import java.util.Set;
 
 public final class VideoAdapter extends BaseAdapter {
 
+    private static final int[] AVATAR_COLORS = new int[] {
+            Color.parseColor("#D32F2F"),
+            Color.parseColor("#1976D2"),
+            Color.parseColor("#00796B"),
+            Color.parseColor("#7B1FA2"),
+            Color.parseColor("#E65100"),
+            Color.parseColor("#388E3C"),
+            Color.parseColor("#C2185B"),
+            Color.parseColor("#303F9F")
+    };
+
     private final LayoutInflater inflater;
     private final ThumbnailLoader thumbnailLoader;
+    private final boolean isShortsMode;
     private final List<VideoItem> items = new ArrayList<VideoItem>();
     private final Set<String> seenIds = new HashSet<String>();
     private String backendBaseUrl = "";
 
-    public VideoAdapter(Context context, ThumbnailLoader thumbnailLoader) {
+    public VideoAdapter(Context context, ThumbnailLoader thumbnailLoader, boolean isShortsMode) {
         this.inflater = LayoutInflater.from(context);
         this.thumbnailLoader = thumbnailLoader;
+        this.isShortsMode = isShortsMode;
     }
 
     public void setItems(List<VideoItem> newItems, String backendBaseUrl) {
@@ -78,16 +93,19 @@ public final class VideoAdapter extends BaseAdapter {
         return position;
     }
 
+    @SuppressWarnings("deprecation")
     @Override
     public View getView(int position, View convertView, ViewGroup parent) {
         ViewHolder holder;
         if (convertView == null) {
-            convertView = inflater.inflate(R.layout.item_video, parent, false);
+            int layoutId = isShortsMode ? R.layout.item_short : R.layout.item_video;
+            convertView = inflater.inflate(layoutId, parent, false);
             holder = new ViewHolder();
             holder.thumbnail = (ImageView) convertView.findViewById(R.id.img_thumbnail);
             holder.duration = (TextView) convertView.findViewById(R.id.tv_duration);
             holder.title = (TextView) convertView.findViewById(R.id.tv_title);
             holder.channel = (TextView) convertView.findViewById(R.id.tv_channel);
+            holder.avatar = (TextView) convertView.findViewById(R.id.tv_avatar);
             convertView.setTag(holder);
         } else {
             holder = (ViewHolder) convertView.getTag();
@@ -97,11 +115,27 @@ public final class VideoAdapter extends BaseAdapter {
         holder.title.setText(item.title);
         holder.channel.setText(item.channel);
 
-        if (item.duration != null && item.duration.length() > 0) {
+        if (isShortsMode) {
             holder.duration.setVisibility(View.VISIBLE);
-            holder.duration.setText(item.duration);
+            holder.duration.setText("SHORTS");
         } else {
-            holder.duration.setVisibility(View.GONE);
+            if (item.duration != null && item.duration.length() > 0) {
+                holder.duration.setVisibility(View.VISIBLE);
+                holder.duration.setText(item.duration);
+            } else {
+                holder.duration.setVisibility(View.GONE);
+            }
+
+            if (holder.avatar != null) {
+                String ch = item.channel != null ? item.channel.trim() : "Y";
+                String initial = ch.length() > 0 ? ch.substring(0, 1).toUpperCase() : "Y";
+                holder.avatar.setText(initial);
+                int colorIndex = Math.abs(ch.hashCode()) % AVATAR_COLORS.length;
+                GradientDrawable circle = new GradientDrawable();
+                circle.setShape(GradientDrawable.OVAL);
+                circle.setColor(AVATAR_COLORS[colorIndex]);
+                holder.avatar.setBackgroundDrawable(circle);
+            }
         }
 
         String proxiedThumbUrl = buildProxiedThumbUrl(item.thumbnailUrl);
@@ -126,5 +160,6 @@ public final class VideoAdapter extends BaseAdapter {
         TextView duration;
         TextView title;
         TextView channel;
+        TextView avatar;
     }
 }
