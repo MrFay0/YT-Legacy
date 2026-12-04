@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import os
+import random
 import re
 import time
 from contextlib import asynccontextmanager
@@ -1051,7 +1052,41 @@ def _cache_stream(video_id: str, now: float, direct_url: str, headers: Dict[str,
 # HTTP Routes
 # ---------------------------------------------------------------------------
 
-PAGE_MODIFIERS = ("latest", "popular", "best", "viral", "new", "highlights", "top", "2026", "full", "clips")
+PAGE_MODIFIERS = ("latest", "popular", "best", "viral", "new", "highlights", "top", "today", "full", "clips")
+
+HOME_FEED_BUCKETS = (
+    "trending videos today",
+    "new music videos official",
+    "gaming highlights funny moments",
+    "tech review smartphones gadgets",
+    "comedy skits stand up",
+    "science space documentary",
+    "official movie trailers",
+    "sports highlights top plays",
+    "street food cooking recipe",
+    "supercars car review",
+    "travel vlog 4k cinema",
+    "podcast clips interesting",
+    "diy engineering build",
+    "nature wildlife 4k",
+    "viral moments compilation",
+    "live concert performance",
+    "coding ai tech news",
+    "mystery history explained",
+)
+
+SHORTS_FOR_YOU_POOL = (
+    "#shorts viral today",
+    "#shorts funny moments",
+    "#shorts satisfying amazing",
+    "#shorts tech gadgets",
+    "#shorts gaming clips",
+    "#shorts animals cute",
+    "#shorts food cooking",
+    "#shorts sports insane",
+    "#shorts movie facts",
+    "#shorts science mindblowing",
+)
 
 
 def _expand_query(base: str, page: int) -> str:
@@ -1060,16 +1095,37 @@ def _expand_query(base: str, page: int) -> str:
     return f"{base} {PAGE_MODIFIERS[(page - 1) % len(PAGE_MODIFIERS)]}"
 
 
+async def _fetch_youtube_trending(client: httpx.AsyncClient) -> List[Dict[str, str]]:
+    try:
+        headers = {
+            "User-Agent": CHROME_UA,
+            "Accept-Language": "en-US,en;q=0.9",
+            "Cookie": "CONSENT=YES+cb.20240101-01-p0.en+FX+999; SOCS=CAI",
+        }
+        resp = await client.get("https://www.youtube.com/feed/trending", headers=headers, timeout=10.0)
+        if resp.status_code != 200:
+            return []
+        data = _extract_yt_initial_data(resp.text)
+        if not data:
+            return []
+        out: List[Dict[str, str]] = []
+        seen: Set[str] = set()
+        _collect_video_renderers(data, out, seen, max_items=25)
+        return out
+    except Exception:
+        return []
+
+
 @app.get("/")
 @app.get("/health")
 async def health() -> JSONResponse:
-    return JSONResponse(content={"status": "ok", "service": "TabTube Backend", "version": "2.1.0"})
+    return JSONResponse(content={"status": "ok", "service": "TabTube Backend", "version": "2.2.0"})
 
 
 @app.get("/diag")
 async def diagnostics() -> JSONResponse:
     client = await _get_client()
-    report: Dict[str, Any] = {"version": "2.1.0"}
+    report: Dict[str, Any] = {"version": "2.2.0"}
     for name, fn in (
         ("youtube_html", lambda: _search_via_youtube_html(client, "music", False)),
         ("innertube", lambda: _search_via_innertube(client, "music", False)),
@@ -1104,6 +1160,68 @@ async def resolve_stream(id: str = Query(..., description="YouTube video ID")) -
         )
 
 
+@app.get("/feed")
+async def get_home_feed(
+    page: int = Query(default=0, ge=0, le=50),
+    seed: int = Query(default=0),
+    interests: str = Query(default="", max_length=400),
+) -> JSONResponse:
+    """
+    Dynamic YouTube Home feed: combines live YouTube Trending with rotated discovery
+    buckets and optional user interests so every app open/refresh feels fresh like YouTube.
+    """
+    effective_seed = seed if seed != 0 else int(time.time() * 1000)
+    rng = random.Random(effective_seed + (page * 7919))
+
+    client = await _get_client()
+    interest_terms = [t.strip() for t in interests.split(",") if t.strip()][:6]
+
+    chosen_queries: List[str] = []
+    if interest_terms:
+        picked_interest = rng.choice(interest_terms)
+        modifier = rng.choice(PAGE_MODIFIERS)
+        chosen_queries.append(f"{picked_interest} {modifier}")
+
+    buckets = list(HOME_FEED_BUCKETS)
+    rng.shuffle(buckets)
+    needed = 2 if page == 0 else 3
+    for q in buckets:
+        if len(chosen_queries) >= needed:
+            break
+        if page > 0:
+            chosen_queries.append(f"{q} {rng.choice(PAGE_MODIFIERS)}")
+        else:
+            chosen_queries.append(q)
+
+    tasks = [_search_cascade(q, is_shorts=False) for q in chosen_queries]
+    if page == 0:
+        tasks.append(_fetch_youtube_trending(client))
+
+    raw_batches = await asyncio.gather(*tasks, return_exceptions=True)
+
+    merged: List[Dict[str, str]] = []
+    seen: Set[str] = set()
+    for batch in raw_batches:
+        if isinstance(batch, list):
+            for item in batch:
+                vid = item.get("id")
+                if vid and vid not in seen:
+                    seen.add(vid)
+                    merged.append(item)
+
+    if not merged:
+        try:
+            merged = await _search_cascade(rng.choice(HOME_FEED_BUCKETS), is_shorts=False)
+        except Exception as exc:
+            return JSONResponse(
+                status_code=502,
+                content={"detail": f"Feed error ({type(exc).__name__}): {exc}"},
+            )
+
+    rng.shuffle(merged)
+    return JSONResponse(content=merged[:24], headers={"Cache-Control": "no-store"})
+
+
 @app.get("/search")
 async def search_videos(
     q: str = Query(..., min_length=1, max_length=200),
@@ -1125,18 +1243,25 @@ async def search_videos(
 
 @app.get("/shorts")
 async def get_shorts(
-    topic: str = Query(default="trending", max_length=120),
+    topic: str = Query(default="For You", max_length=120),
     page: int = Query(default=0, ge=0, le=50),
+    seed: int = Query(default=0),
 ) -> JSONResponse:
     cleaned = topic.strip()
-    base_query = (
-        "#shorts viral trending"
-        if not cleaned or cleaned.lower() == "for you"
-        else f"#shorts {cleaned}"
-    )
+    effective_seed = seed if seed != 0 else int(time.time() * 1000)
+    rng = random.Random(effective_seed + (page * 6151))
+
+    if not cleaned or cleaned.lower() == "for you":
+        base_query = SHORTS_FOR_YOU_POOL[rng.randrange(len(SHORTS_FOR_YOU_POOL))]
+    else:
+        base_query = f"#shorts {cleaned}"
+        if page > 0 or seed != 0:
+            base_query = f"{base_query} {rng.choice(PAGE_MODIFIERS)}"
+
     try:
         results = await _search_cascade(_expand_query(base_query, page), is_shorts=True)
-        return JSONResponse(content=results)
+        rng.shuffle(results)
+        return JSONResponse(content=results, headers={"Cache-Control": "no-store"})
     except Exception as exc:
         logger.exception("Shorts route error: %s", exc)
         return JSONResponse(

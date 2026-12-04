@@ -38,30 +38,43 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
  * Authentic YouTube Dark interface tuned for Android 4.1.2 (API 16) through Android 15.
- * Features edge-to-edge 16:9 video feed, 2-column vertical 9:16 Shorts grid,
- * white-active category chips, infinite scroll, pure WebView playback, and 1-click APK auto-update.
+ * Features full-height tall screen support, dynamic personalized Home feed (/feed),
+ * edge-to-edge 16:9 video cards, 2-column vertical 9:16 Shorts grid, pure WebView playback,
+ * and 1-click APK auto-update via ApkFileProvider.
  */
 public final class MainActivity extends Activity {
 
     private static final String PREFS_NAME = "tabtube_prefs";
     private static final String KEY_BACKEND_URL = "backend_url";
+    private static final String KEY_INTERESTS = "recent_interests";
     public static final String DEFAULT_BACKEND_URL = "https://yt-legacy.onrender.com";
 
     private static final String[] VIDEO_CATEGORY_LABELS = {
             "All", "Music", "Gaming", "Tech", "Nature 4K", "Science"
     };
     private static final String[] VIDEO_CATEGORY_QUERIES = {
-            "trending videos 2026",
+            "__HOME_FEED__",
             "official music videos",
             "gaming highlights",
             "android tech review",
             "4k nature documentary",
             "space science explained"
+    };
+    private static final String[] FALLBACK_HOME_QUERIES = {
+            "trending videos today",
+            "viral videos new",
+            "top music videos official",
+            "gaming highlights funny",
+            "latest tech reviews",
+            "science space documentary",
+            "comedy skits popular",
+            "sports highlights best"
     };
     private static final String[] SHORTS_TOPICS = {
             "For You", "Funny", "Tech", "Music", "Gaming", "Animals"
@@ -95,12 +108,14 @@ public final class MainActivity extends Activity {
     private VideoAdapter shortsAdapter;
     private ExecutorService searchExecutor;
     private Handler mainHandler;
+    private final Random random = new Random();
 
     private boolean isShortsTab = false;
     private boolean searchBarExpanded = true;
     private String activeVideoCategory = "All";
     private String activeShortsTopic = "For You";
-    private String activeQuery = "trending videos 2026";
+    private String activeQuery = "__HOME_FEED__";
+    private int currentFeedSeed = 1;
     private int currentPage = 0;
     private boolean isLoadingFeed = false;
     private boolean isLoadingMore = false;
@@ -117,6 +132,7 @@ public final class MainActivity extends Activity {
         thumbnailLoader = new ThumbnailLoader();
         videoAdapter = new VideoAdapter(this, thumbnailLoader, false);
         shortsAdapter = new VideoAdapter(this, thumbnailLoader, true);
+        currentFeedSeed = nextRandomSeed();
 
         searchInput = (EditText) findViewById(R.id.et_search);
         searchButton = (Button) findViewById(R.id.btn_search);
@@ -200,6 +216,7 @@ public final class MainActivity extends Activity {
         retryButton.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                currentFeedSeed = nextRandomSeed();
                 reloadCurrentFeed();
             }
         });
@@ -208,9 +225,16 @@ public final class MainActivity extends Activity {
             @Override
             public void onClick(View v) {
                 if (isShortsTab) {
+                    currentFeedSeed = nextRandomSeed();
                     switchTab(false);
                 } else {
-                    resultsListView.smoothScrollToPosition(0);
+                    // Tapping Home while already on Home refreshes with a brand-new feed like YouTube
+                    activeVideoCategory = "All";
+                    activeQuery = "__HOME_FEED__";
+                    searchInput.setText("");
+                    currentFeedSeed = nextRandomSeed();
+                    rebuildChips();
+                    reloadCurrentFeed();
                 }
             }
         });
@@ -218,10 +242,11 @@ public final class MainActivity extends Activity {
         tabShorts.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                currentFeedSeed = nextRandomSeed();
                 if (!isShortsTab) {
                     switchTab(true);
                 } else {
-                    shortsGridView.smoothScrollToPosition(0);
+                    reloadCurrentFeed();
                 }
             }
         });
@@ -281,7 +306,7 @@ public final class MainActivity extends Activity {
         updateBottomNavUi();
         rebuildChips();
 
-        // Auto-load YouTube Home feed immediately on startup
+        // Auto-load a fresh randomized YouTube Home feed immediately on startup
         reloadCurrentFeed();
 
         // Check GitHub Releases in the background on app startup
@@ -300,9 +325,57 @@ public final class MainActivity extends Activity {
         UpdateManager.onActivityResult(this, requestCode, resultCode);
     }
 
+    private int nextRandomSeed() {
+        return Math.abs(random.nextInt(999999)) + 1;
+    }
+
+    private void recordUserInterest(String rawTerm) {
+        if (rawTerm == null) {
+            return;
+        }
+        String term = rawTerm.replace(",", " ").trim();
+        if (term.length() < 2
+                || "YouTube".equalsIgnoreCase(term)
+                || "YouTube Shorts".equalsIgnoreCase(term)
+                || "__HOME_FEED__".equals(term)) {
+            return;
+        }
+        if (term.length() > 36) {
+            term = term.substring(0, 36).trim();
+        }
+        String existing = prefs.getString(KEY_INTERESTS, "");
+        List<String> list = new ArrayList<String>();
+        list.add(term);
+        if (existing != null && existing.length() > 0) {
+            String[] parts = existing.split(",");
+            for (int i = 0; i < parts.length && list.size() < 6; i++) {
+                String p = parts[i].trim();
+                if (p.length() >= 2 && !p.equalsIgnoreCase(term)) {
+                    list.add(p);
+                }
+            }
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < list.size(); i++) {
+            if (i > 0) {
+                sb.append(",");
+            }
+            sb.append(list.get(i));
+        }
+        prefs.edit().putString(KEY_INTERESTS, sb.toString()).apply();
+    }
+
+    private String getSavedInterests() {
+        String raw = prefs.getString(KEY_INTERESTS, "");
+        return raw != null ? raw.trim() : "";
+    }
+
     private void openVideoPlayer(VideoItem item, boolean isShort) {
         if (item == null) {
             return;
+        }
+        if (!isShort) {
+            recordUserInterest(item.channel);
         }
         Intent intent = new Intent(MainActivity.this, PlayerActivity.class);
         intent.putExtra(PlayerActivity.EXTRA_VIDEO_ID, item.id);
@@ -398,6 +471,7 @@ public final class MainActivity extends Activity {
             chip.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
+                    currentFeedSeed = nextRandomSeed();
                     if (isShortsTab) {
                         activeShortsTopic = label;
                         rebuildChips();
@@ -446,6 +520,7 @@ public final class MainActivity extends Activity {
             Toast.makeText(this, R.string.error_empty_query, Toast.LENGTH_SHORT).show();
             return;
         }
+        recordUserInterest(query);
         isShortsTab = false;
         resultsListView.setVisibility(View.VISIBLE);
         shortsGridView.setVisibility(View.GONE);
@@ -471,7 +546,7 @@ public final class MainActivity extends Activity {
                 ? getString(R.string.status_loading_shorts)
                 : getString(R.string.status_searching);
         setStatusState(true, msg, false);
-        fetchFeedPage(backendUrl, 0, false, isShortsTab);
+        fetchFeedPage(backendUrl, 0, false, isShortsTab, currentFeedSeed);
     }
 
     private void loadNextPage() {
@@ -487,14 +562,28 @@ public final class MainActivity extends Activity {
             loadMoreButton.setEnabled(false);
             loadMoreButton.setText("Loading more...");
         }
-        fetchFeedPage(backendUrl, currentPage + 1, true, isShortsTab);
+        fetchFeedPage(backendUrl, currentPage + 1, true, isShortsTab, currentFeedSeed);
     }
 
-    private String buildEndpointUrl(String backendUrl, int page, boolean shorts) {
+    private String buildEndpointUrl(String backendUrl, int page, boolean shorts, int seed) {
         if (shorts) {
-            return backendUrl + "/shorts?topic=" + encodeQuery(activeShortsTopic) + "&page=" + page;
+            return backendUrl + "/shorts?topic=" + encodeQuery(activeShortsTopic)
+                    + "&page=" + page + "&seed=" + seed;
+        }
+        if ("__HOME_FEED__".equals(activeQuery)) {
+            String interests = getSavedInterests();
+            String url = backendUrl + "/feed?page=" + page + "&seed=" + seed;
+            if (interests.length() > 0) {
+                url = url + "&interests=" + encodeQuery(interests);
+            }
+            return url;
         }
         return backendUrl + "/search?q=" + encodeQuery(activeQuery) + "&page=" + page;
+    }
+
+    private String buildFallbackHomeSearchUrl(String backendUrl, int page, int seed) {
+        int idx = Math.abs(seed + page) % FALLBACK_HOME_QUERIES.length;
+        return backendUrl + "/search?q=" + encodeQuery(FALLBACK_HOME_QUERIES[idx]) + "&page=" + page;
     }
 
     private String encodeQuery(String value) {
@@ -505,9 +594,16 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void fetchFeedPage(final String backendUrl, final int page, final boolean append, final boolean forShorts) {
+    private void fetchFeedPage(
+            final String backendUrl,
+            final int page,
+            final boolean append,
+            final boolean forShorts,
+            final int seed
+    ) {
         final int requestId = ++activeRequestId;
-        final String requestUrl = buildEndpointUrl(backendUrl, page, forShorts);
+        final String requestUrl = buildEndpointUrl(backendUrl, page, forShorts, seed);
+        final boolean isHomeFeedRequest = !forShorts && "__HOME_FEED__".equals(activeQuery);
 
         searchExecutor.execute(new Runnable() {
             @Override
@@ -517,7 +613,22 @@ public final class MainActivity extends Activity {
                     headers.put("User-Agent", "TabTube-Android/" + BuildConfig.VERSION_NAME);
                     headers.put("Accept", "application/json");
 
-                    String body = NetworkUtils.getString(requestUrl, headers);
+                    String body;
+                    try {
+                        body = NetworkUtils.getString(requestUrl, headers);
+                    } catch (Exception primaryError) {
+                        // Graceful fallback if older backend does not yet have /feed deployed
+                        if (isHomeFeedRequest && primaryError.getMessage() != null
+                                && primaryError.getMessage().contains("404")) {
+                            body = NetworkUtils.getString(
+                                    buildFallbackHomeSearchUrl(backendUrl, page, seed),
+                                    headers
+                            );
+                        } else {
+                            throw primaryError;
+                        }
+                    }
+
                     JSONArray jsonArray = new JSONArray(body);
 
                     final List<VideoItem> parsed = new ArrayList<VideoItem>(jsonArray.length());
@@ -640,6 +751,7 @@ public final class MainActivity extends Activity {
                 prefs.edit().putString(KEY_BACKEND_URL, entered).apply();
                 thumbnailLoader.clearCache();
                 Toast.makeText(MainActivity.this, R.string.settings_saved, Toast.LENGTH_SHORT).show();
+                currentFeedSeed = nextRandomSeed();
                 reloadCurrentFeed();
             }
         });

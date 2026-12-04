@@ -10,18 +10,43 @@
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
 
+    <supports-screens
+        android:anyDensity="true"
+        android:largeScreens="true"
+        android:normalScreens="true"
+        android:smallScreens="true"
+        android:xlargeScreens="true" />
+
+    <!-- Required on targetSdk 30+ (Android 11-15) so UpdateManager can locate the system Package Installer -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="application/vnd.android.package-archive" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.INSTALL_PACKAGE" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="true"
         android:hardwareAccelerated="true"
         android:icon="@drawable/ic_launcher"
         android:label="@string/app_name"
+        android:resizeableActivity="true"
         android:theme="@style/AppTheme"
         android:usesCleartextTraffic="true">
+
+        <!-- Allow full tall-screen aspect ratios (18:9, 20:9, 21:9) with zero bottom letterboxing -->
+        <meta-data
+            android:name="android.max_aspect"
+            android:value="3.0" />
 
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:exported="true"
+            android:resizeableActivity="true"
             android:windowSoftInputMode="stateHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -29,12 +54,13 @@
             </intent-filter>
         </activity>
 
-        <!-- No forced landscape: opens naturally in portrait like YouTube and rotates only when user rotates or taps fullscreen -->
+        <!-- Opens naturally in portrait like YouTube and rotates only on device rotation or fullscreen button -->
         <activity
             android:name=".PlayerActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:exported="false"
             android:hardwareAccelerated="true"
+            android:resizeableActivity="true"
             android:theme="@style/AppTheme" />
 
         <provider
